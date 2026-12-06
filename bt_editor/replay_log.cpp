@@ -1,5 +1,8 @@
 #include "replay_log.h"
 
+#include <QIODevice>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtEndian>
 #include <algorithm>
 #include <limits>
@@ -9,6 +12,52 @@
 
 namespace Replay
 {
+bool writeQueryJson(QIODevice& output, const Log& log, const std::vector<int>& rows)
+{
+    const QJsonObject header{
+        {QStringLiteral("schema"), QStringLiteral("bt-workbench.transition-query/1")},
+        {QStringLiteral("recording_epoch_usec"), log.epochUsec == 0 ? QJsonValue() : QJsonValue(log.epochUsec)},
+        {QStringLiteral("transition_count"), static_cast<qint64>(rows.size())},
+    };
+    auto buffer = QJsonDocument(header).toJson(QJsonDocument::Compact);
+    buffer.chop(1);
+    buffer += ",\"transitions\":[";
+    bool first = true;
+    for (const int row : rows)
+    {
+        const auto& transition = log.transitions.at(row);
+        const auto& node = log.nodes.at(transition.node);
+        QJsonObject entry{
+            {QStringLiteral("log_row"), row},
+            {QStringLiteral("time_usec"), transition.timeUsec},
+            {QStringLiteral("tree_instance"), log.subtrees.at(node.subtree).name},
+            {QStringLiteral("node_name"), node.instanceName},
+            {QStringLiteral("registration_id"), node.registrationId},
+            {QStringLiteral("uid"), node.uid},
+            {QStringLiteral("previous"), QString::fromStdString(BT::toStr(transition.previous))},
+            {QStringLiteral("status"), QString::fromStdString(BT::toStr(transition.status))},
+        };
+        const auto annotation = log.annotations.find(row);
+        if (annotation != log.annotations.end())
+        {
+            entry.insert(QStringLiteral("annotation"), annotation->second);
+        }
+        buffer += first ? "\n" : ",\n";
+        first = false;
+        buffer += QJsonDocument(entry).toJson(QJsonDocument::Compact);
+        if (buffer.size() >= 128 * 1024)
+        {
+            if (output.write(buffer) != buffer.size())
+            {
+                return false;
+            }
+            buffer.clear();
+        }
+    }
+    buffer += "\n]}\n";
+    return output.write(buffer) == buffer.size();
+}
+
 namespace
 {
 

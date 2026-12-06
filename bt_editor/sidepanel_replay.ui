@@ -43,7 +43,17 @@
    <item>
     <widget class="QLineEdit" name="lineEditFilter">
      <property name="placeholderText">
-      <string>Filter by node name or type</string>
+      <string>Include by node name or type</string>
+     </property>
+     <property name="clearButtonEnabled">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLineEdit" name="lineEditExclude">
+     <property name="placeholderText">
+      <string>Exclude by node name or type</string>
      </property>
      <property name="clearButtonEnabled">
       <bool>true</bool>
@@ -237,11 +247,79 @@ QPushButton:unchecked{
     </layout>
    </item>
    <item>
-    <widget class="QPushButton" name="profileButton">
-     <property name="text">
-      <string>Node profile</string>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="replayReportLayout">
+     <item>
+      <widget class="QPushButton" name="profileButton">
+       <property name="text">
+        <string>Node profile</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="exportButton">
+       <property name="text">
+        <string>Export JSON…</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="timelineZoomLayout">
+     <item>
+      <widget class="QLabel" name="timelineLabel">
+       <property name="text">
+        <string>Timeline</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="timelineZoomOut">
+       <property name="text">
+        <string>−</string>
+       </property>
+       <property name="toolTip">
+        <string>Zoom out around the selected transition</string>
+       </property>
+       <property name="accessibleName">
+        <string>Zoom out</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="timelineZoomIn">
+       <property name="text">
+        <string>+</string>
+       </property>
+       <property name="toolTip">
+        <string>Zoom in around the selected transition</string>
+       </property>
+       <property name="accessibleName">
+        <string>Zoom in</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="timelineRangeButton">
+       <property name="text">
+        <string>Range…</string>
+       </property>
+       <property name="toolTip">
+        <string>Choose the timeline's playback range</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="timelineResetButton">
+       <property name="text">
+        <string>Full</string>
+       </property>
+       <property name="toolTip">
+        <string>Restore the full timeline</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QSlider" name="timeSlider">
@@ -261,6 +339,20 @@ QPushButton:unchecked{
       <enum>Qt::Horizontal</enum>
      </property>
     </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="timelineBoundsLayout">
+     <item>
+      <widget class="QLabel" name="timelineStartLabel"/>
+     </item>
+     <item>
+      <widget class="QLabel" name="timelineEndLabel">
+       <property name="alignment">
+        <set>Qt::AlignRight|Qt::AlignVCenter</set>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
   </layout>
  </widget>

@@ -10,5 +10,5 @@ Workbench requires Qt 6. The Groot2 column reflects the [public product page](ht
 | XML preview, node search, second tree view | Basic palette filtering | Live XML preview, node navigation across trees and a second canvas | Live XML, large-tree search and split view |
 | Real-time monitoring | Legacy publisher and v3 snapshots | Runtime subtree instances, status, Blackboard scopes and `.btlog` recording | Runtime execution, blackboard and recording |
 | Execution control | None | Breakpoints and return-status replacement. Hook phases follow the connected publisher | Breakpoints, fault injection and dummy substitutions |
-| Replay and profiling | Legacy `.fbl` replay | `.fbl`, `.btlog` and SQLite replay, speed control, name and time filters, running durations and status counts | Replay speeds, transition filters and running duration |
+| Replay and profiling | Legacy `.fbl` replay | `.fbl`, `.btlog` and SQLite replay, speed control, include/exclude and time filters, JSON export, timeline zoom, running durations and status counts | Replay speeds, transition filters, query export, timeline zoom and running duration |
 | Large trees and logs | No measured performance baseline | Automated cases exceed 1,000 tree nodes and 250,000 transitions | Large-tree search and monitoring |

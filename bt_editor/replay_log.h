@@ -5,6 +5,8 @@
 
 #include <array>
 
+class QIODevice;
+
 namespace Replay
 {
 
@@ -63,6 +65,7 @@ Log read(const QByteArray& content);
 std::vector<DatabaseSession> databaseSessions(const QString& path);
 Log readDatabase(const QString& path, qint64 sessionId);
 std::vector<NodeStats> profile(const Log& log, qint64 fromUsec, qint64 throughUsec);
+bool writeQueryJson(QIODevice& output, const Log& log, const std::vector<int>& rows);
 
 } // namespace Replay
 

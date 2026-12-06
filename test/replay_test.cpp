@@ -3,20 +3,27 @@
 
 #include <behaviortree_cpp/loggers/bt_file_logger_v2.h>
 #include <behaviortree_cpp/loggers/bt_sqlite_logger.h>
+#include <QBuffer>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QtEndian>
 
 namespace
@@ -65,6 +72,7 @@ private slots:
     void basicLoad();
     void loadFromFileDialog();
     void playbackAndProfile();
+    void filteredExportAndTimelineWindow();
     void actualFileLogger();
     void actualSqliteLogger();
     void incompleteTransitionPreservesLog();
@@ -215,6 +223,141 @@ void ReplayTest::playbackAndProfile()
     QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::IDLE)], 1);
     QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::RUNNING)], 1);
     QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::SUCCESS)], 1);
+}
+
+void ReplayTest::filteredExportAndTimelineWindow()
+{
+    auto* panel = main_win->findChild<SidepanelReplay*>();
+    QVERIFY(panel);
+    QString error;
+    QVERIFY2(panel->loadLog(testLog(), &error), qPrintable(error));
+    auto* include = panel->findChild<QLineEdit*>("lineEditFilter");
+    auto* exclude = panel->findChild<QLineEdit*>("lineEditExclude");
+    auto* from = panel->findChild<QDoubleSpinBox*>("timeFrom");
+    auto* through = panel->findChild<QDoubleSpinBox*>("timeThrough");
+    auto* table = panel->findChild<QTableView*>("tableView");
+    auto* range = panel->findChild<QPushButton*>("timelineRangeButton");
+    auto* full = panel->findChild<QPushButton*>("timelineResetButton");
+    auto* zoomIn = panel->findChild<QToolButton*>("timelineZoomIn");
+    auto* zoomOut = panel->findChild<QToolButton*>("timelineZoomOut");
+    auto* timeline = panel->findChild<QSlider*>("timeSlider");
+    auto* spin = panel->findChild<QSpinBox*>("spinBox");
+    auto* speed = panel->findChild<QComboBox*>("playSpeed");
+    auto* play = panel->findChild<QPushButton*>("pushButtonPlay");
+    auto* exportButton = panel->findChild<QPushButton*>("exportButton");
+    QVERIFY(include && exclude && from && through && table && range && full && zoomIn && zoomOut &&
+            timeline && spin && speed && play && exportButton);
+
+    exclude->setText("bETA");
+    QCOMPARE(table->model()->rowCount(), 3);
+    include->setText("Always");
+    from->setValue(0.25);
+    through->setValue(0.75);
+    QCOMPARE(table->model()->rowCount(), 1);
+    QCOMPARE(table->model()->index(0, 1).data().toString(), QString("Alpha"));
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("filtered.json");
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &driver, [&] {
+        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+        {
+            if (auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit"))
+            {
+                filename->setText(path);
+                QMetaObject::invokeMethod(dialog, "accept");
+                driver.stop();
+            }
+        }
+    });
+    QTimer::singleShot(3000, &driver, [] {
+        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+        {
+            dialog->reject();
+        }
+    });
+    driver.start(25);
+    QTest::mouseClick(exportButton, Qt::LeftButton);
+    driver.stop();
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto query = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(query.value("schema").toString(), QString("bt-workbench.transition-query/1"));
+    QCOMPARE(query.value("recording_epoch_usec").toInteger(), qint64(10000000));
+    QCOMPARE(query.value("transition_count").toInt(), 1);
+    const auto transitions = query.value("transitions").toArray();
+    QCOMPARE(transitions.size(), 1);
+    const auto transition = transitions.at(0).toObject();
+    QCOMPARE(transition.value("node_name").toString(), QString("Alpha"));
+    QCOMPARE(transition.value("tree_instance").toString(), QString("Main"));
+    QCOMPARE(transition.value("uid").toInt(), 2);
+    QCOMPARE(transition.value("time_usec").toInteger(), qint64(500000));
+    QCOMPARE(transition.value("previous").toString(), QString("RUNNING"));
+    QCOMPARE(transition.value("status").toString(), QString("SUCCESS"));
+
+    auto log = Replay::read(testLog());
+    log.annotations.emplace(2, QStringLiteral("Line 1\nLine 2"));
+    QBuffer annotated;
+    QVERIFY(annotated.open(QIODevice::WriteOnly));
+    QVERIFY(Replay::writeQueryJson(annotated, log, {2}));
+    const auto annotatedRows = QJsonDocument::fromJson(annotated.data()).object().value("transitions").toArray();
+    QCOMPARE(annotatedRows.size(), 1);
+    QCOMPARE(annotatedRows.at(0).toObject().value("annotation").toString(), QString("Line 1\nLine 2"));
+
+    QTimer::singleShot(0, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        {
+            auto* start = dialog->findChild<QDoubleSpinBox*>("timelineFrom");
+            auto* end = dialog->findChild<QDoubleSpinBox*>("timelineThrough");
+            auto* controls = dialog->findChild<QDialogButtonBox*>();
+            if (start && end && controls)
+            {
+                start->setValue(0.05);
+                end->setValue(0.85);
+                controls->button(QDialogButtonBox::Ok)->click();
+            }
+            else
+            {
+                dialog->reject();
+            }
+        }
+    });
+    QTest::mouseClick(range, Qt::LeftButton);
+    QCOMPARE(timeline->minimum(), 1);
+    QCOMPARE(timeline->maximum(), 3);
+    QCOMPARE(timeline->value(), 1);
+    QCOMPARE(table->model()->rowCount(), 1);
+    QCOMPARE(from->value(), 0.25);
+    QCOMPARE(through->value(), 0.75);
+
+    speed->setCurrentIndex(speed->findData(8.0));
+    QTest::mouseClick(play, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!play->isChecked(), 800);
+    QCOMPARE(timeline->value(), 3);
+    QTest::mouseClick(play, Qt::LeftButton);
+    QCOMPARE(timeline->value(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!play->isChecked(), 800);
+    QCOMPARE(timeline->value(), 3);
+
+    spin->setValue(4);
+    QCOMPARE(timeline->maximum(), 4);
+    QCOMPARE(timeline->value(), 4);
+    QTest::mouseClick(full, Qt::LeftButton);
+    QCOMPARE(timeline->minimum(), 0);
+    QCOMPARE(timeline->maximum(), 4);
+    QCOMPARE(table->model()->rowCount(), 1);
+
+    spin->setValue(2);
+    QTest::mouseClick(zoomIn, Qt::LeftButton);
+    QCOMPARE(timeline->minimum(), 2);
+    QCOMPARE(timeline->maximum(), 2);
+    QTest::mouseClick(zoomOut, Qt::LeftButton);
+    QCOMPARE(timeline->minimum(), 0);
+    QCOMPARE(timeline->maximum(), 4);
+    exclude->clear();
+    include->clear();
 }
 
 void ReplayTest::actualFileLogger()

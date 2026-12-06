@@ -51,12 +51,17 @@ private:
     void displayLog(Replay::Log log);
     void resetTimeline();
     void updateFilter();
+    void chooseTimelineRange();
+    void zoomTimeline(bool zoomIn);
+    bool setTimelineWindow(qint64 fromUsec, qint64 throughUsec);
+    void seekWithinTimeline();
     void seek(int row, bool focusSubtree = false);
     void highlightCurrentRow(bool scroll);
     void updateGraph(int row);
     void onSpeedChanged();
     double playbackPosition() const;
     void showProfile();
+    void exportFilteredTransitions();
 
     Ui::SidepanelReplay* ui;
     Replay::Log _log;
@@ -67,6 +72,8 @@ private:
     double _playStartUsec = 0.0;
     double _playRate = 1.0;
     int _currentRow = -1;
+    qint64 _timelineFromUsec = 0;
+    qint64 _timelineThroughUsec = 0;
     quint64 _fileLoadRevision = 0;
     bool _fileLoadInProgress = false;
 };

@@ -29,7 +29,7 @@ cmake --install build --prefix "$PWD/install"
 
 - **Editor.** Open an XML tree or a `.btproj` with relative `<include>` paths. Save writes edited trees to their project files. Use **File → Create Project** to create a manifest and **Move to File** on a tree tab to reorganize it. **View** contains node search, XML preview and a second canvas. New diagrams use BehaviorTree.CPP 4 format. Existing legacy diagrams keep their format. Add `--output-svg output.svg` to export the primary tree from the command line.
 - **Monitor.** Connect to a running `BT::Groot2Publisher`, inspect Blackboard values, apply debugger hooks and record transitions. Legacy publishers use the v3 protocol selector. [Monitor setup and version support](docs/monitor.md)
-- **Replay.** Open a `.btlog`, SQLite recording or historical `.fbl`. Seek through its timeline, filter transitions, and inspect time spent in `RUNNING` and per-status counts. A log path on the command line opens Replay mode. [Replay and profiling guide](docs/replay.md)
+- **Replay.** Open a `.btlog`, SQLite recording or historical `.fbl`. Seek or zoom through its timeline, filter transitions, export matching rows to JSON, and inspect time spent in `RUNNING` and per-status counts. A log path on the command line opens Replay mode. [Replay and profiling guide](docs/replay.md)
 
 The release archive includes the executable, desktop entry, icon, documentation and license notices. Install the matching Qt 6, SQLite and ZeroMQ system libraries before running the extracted `bin/bt-workbench`. A monitor-disabled build needs Qt 6 and SQLite.
 

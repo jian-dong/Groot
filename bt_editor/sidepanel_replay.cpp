@@ -10,10 +10,12 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QFutureWatcher>
 #include <QInputDialog>
 #include <QLocale>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
@@ -246,17 +248,23 @@ public:
         : QSortFilterProxyModel(parent), _log(log)
     {}
 
-    void setFilter(QString text, qint64 from, qint64 through)
+    void setFilter(QString include, QString exclude, qint64 from, qint64 through)
     {
-        _text = std::move(text);
         _from = from;
         _through = through;
-        if (!_text.isEmpty())
+        if (include != _include || exclude != _exclude ||
+            (hasNodeFilter() && _matchingNodes.size() != static_cast<int>(_log.nodes.size())))
         {
-            _matchingNodes.resize(static_cast<int>(_log.nodes.size()));
-            for (int i = 0; i < _matchingNodes.size(); ++i)
+            _include = std::move(include);
+            _exclude = std::move(exclude);
+            _matchingNodes.clear();
+            if (hasNodeFilter())
             {
-                _matchingNodes.setBit(i, matchesNode(_log.nodes[i]));
+                _matchingNodes.resize(static_cast<int>(_log.nodes.size()));
+                for (int i = 0; i < _matchingNodes.size(); ++i)
+                {
+                    _matchingNodes.setBit(i, matchesNode(_log.nodes[i]));
+                }
             }
         }
         invalidateFilter();
@@ -269,8 +277,12 @@ public:
 
     bool matchesNode(const Replay::Node& node) const
     {
-        return _text.isEmpty() || node.instanceName.contains(_text, Qt::CaseInsensitive) ||
-               node.registrationId.contains(_text, Qt::CaseInsensitive);
+        auto contains = [&node](const QString& text) {
+            return node.instanceName.contains(text, Qt::CaseInsensitive) ||
+                   node.registrationId.contains(text, Qt::CaseInsensitive);
+        };
+        return (_include.isEmpty() || contains(_include)) &&
+               (_exclude.isEmpty() || !contains(_exclude));
     }
 
 protected:
@@ -281,14 +293,17 @@ protected:
         {
             return false;
         }
-        return _text.isEmpty() || (_matchingNodes.isEmpty() ? matchesNode(_log.nodes[transition.node])
-                                                           : _matchingNodes.testBit(transition.node));
+        return !hasNodeFilter() || (_matchingNodes.isEmpty() ? matchesNode(_log.nodes[transition.node])
+                                                            : _matchingNodes.testBit(transition.node));
     }
 
 private:
+    bool hasNodeFilter() const { return !_include.isEmpty() || !_exclude.isEmpty(); }
+
     const Replay::Log& _log;
     QBitArray _matchingNodes;
-    QString _text;
+    QString _include;
+    QString _exclude;
     qint64 _from = 0;
     qint64 _through = 0;
 };
@@ -324,6 +339,7 @@ SidepanelReplay::SidepanelReplay(QWidget* parent)
         }
     });
     connect(ui->lineEditFilter, &QLineEdit::textChanged, this, &SidepanelReplay::updateFilter);
+    connect(ui->lineEditExclude, &QLineEdit::textChanged, this, &SidepanelReplay::updateFilter);
     connect(ui->timeFrom, qOverload<double>(&QDoubleSpinBox::valueChanged),
             this, &SidepanelReplay::updateFilter);
     connect(ui->timeThrough, qOverload<double>(&QDoubleSpinBox::valueChanged),
@@ -336,6 +352,16 @@ SidepanelReplay::SidepanelReplay(QWidget* parent)
     connect(ui->playSpeed, qOverload<int>(&QComboBox::currentIndexChanged),
             this, &SidepanelReplay::onSpeedChanged);
     connect(ui->profileButton, &QPushButton::clicked, this, &SidepanelReplay::showProfile);
+    connect(ui->exportButton, &QPushButton::clicked, this, &SidepanelReplay::exportFilteredTransitions);
+    connect(ui->timelineRangeButton, &QPushButton::clicked, this, &SidepanelReplay::chooseTimelineRange);
+    connect(ui->timelineZoomIn, &QToolButton::clicked, this, [this] { zoomTimeline(true); });
+    connect(ui->timelineZoomOut, &QToolButton::clicked, this, [this] { zoomTimeline(false); });
+    connect(ui->timelineResetButton, &QPushButton::clicked, this, [this] {
+        if (!_log.transitions.empty() && setTimelineWindow(0, _log.transitions.back().timeUsec))
+        {
+            seekWithinTimeline();
+        }
+    });
 
     _playTimer->setInterval(16);
     _playTimer->setTimerType(Qt::PreciseTimer);
@@ -370,6 +396,8 @@ void SidepanelReplay::resetTimeline()
     _playClock.invalidate();
     _playStartUsec = 0.0;
     _currentRow = -1;
+    _timelineFromUsec = 0;
+    _timelineThroughUsec = 0;
     const QSignalBlocker blockPlay(ui->pushButtonPlay);
     const QSignalBlocker blockSlider(ui->timeSlider);
     const QSignalBlocker blockSpin(ui->spinBox);
@@ -393,12 +421,23 @@ void SidepanelReplay::resetTimeline()
     ui->timeThrough->setValue(duration);
     ui->timeThrough->setEnabled(hasEvents);
     ui->lineEditFilter->setEnabled(loaded);
+    ui->lineEditExclude->setEnabled(loaded);
     ui->profileButton->setEnabled(loaded);
     ui->label->setText(tr("of %1").arg(maximum));
     updateFilter();
     if (hasEvents)
     {
+        setTimelineWindow(0, _log.transitions.back().timeUsec);
         seek(0);
+    }
+    else
+    {
+        ui->timelineStartLabel->clear();
+        ui->timelineEndLabel->clear();
+        ui->timelineRangeButton->setEnabled(false);
+        ui->timelineZoomIn->setEnabled(false);
+        ui->timelineZoomOut->setEnabled(false);
+        ui->timelineResetButton->setEnabled(false);
     }
 }
 
@@ -555,11 +594,130 @@ void SidepanelReplay::on_timeSlider_valueChanged(int value)
     seek(value);
 }
 
+bool SidepanelReplay::setTimelineWindow(qint64 fromUsec, qint64 throughUsec)
+{
+    const auto& events = _log.transitions;
+    if (events.empty() || fromUsec < 0 || fromUsec > throughUsec ||
+        throughUsec > events.back().timeUsec)
+    {
+        return false;
+    }
+    const auto first = std::lower_bound(events.begin(), events.end(), fromUsec,
+        [](const Replay::Transition& transition, qint64 time) { return transition.timeUsec < time; });
+    const auto end = std::upper_bound(first, events.end(), throughUsec,
+        [](qint64 time, const Replay::Transition& transition) { return time < transition.timeUsec; });
+    if (first == end)
+    {
+        return false;
+    }
+
+    _timelineFromUsec = fromUsec;
+    _timelineThroughUsec = throughUsec;
+    const auto width = throughUsec - fromUsec;
+    const auto fullWidth = events.back().timeUsec;
+    const QSignalBlocker blockSlider(ui->timeSlider);
+    ui->timeSlider->setRange(static_cast<int>(first - events.begin()),
+                             static_cast<int>(end - events.begin()) - 1);
+    ui->timeSlider->setValue(std::clamp(_currentRow, ui->timeSlider->minimum(), ui->timeSlider->maximum()));
+    ui->timelineRangeButton->setEnabled(fullWidth > 0);
+    ui->timelineZoomIn->setEnabled(width > 1);
+    ui->timelineZoomOut->setEnabled(width < fullWidth);
+    ui->timelineResetButton->setEnabled(width < fullWidth);
+    auto label = [this](qint64 time) {
+        return tr("%1 s").arg(QLocale().toString(time / 1000000.0, 'f', 6));
+    };
+    ui->timelineStartLabel->setText(label(fromUsec));
+    ui->timelineEndLabel->setText(label(throughUsec));
+    return true;
+}
+
+void SidepanelReplay::seekWithinTimeline()
+{
+    ui->pushButtonPlay->setChecked(false);
+    seek(std::clamp(_currentRow, ui->timeSlider->minimum(), ui->timeSlider->maximum()));
+}
+
+void SidepanelReplay::chooseTimelineRange()
+{
+    const auto& events = _log.transitions;
+    if (events.empty())
+    {
+        return;
+    }
+    ui->pushButtonPlay->setChecked(false);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Timeline range"));
+    auto* layout = new QFormLayout(&dialog);
+    auto addBound = [&](const QString& label, const QString& name, qint64 position) {
+        auto* field = new QDoubleSpinBox(&dialog);
+        field->setObjectName(name);
+        field->setDecimals(6);
+        field->setSuffix(tr(" s"));
+        field->setMaximum(events.back().timeUsec / 1000000.0);
+        field->setValue(position / 1000000.0);
+        layout->addRow(label, field);
+        return field;
+    };
+    auto* from = addBound(tr("From"), QStringLiteral("timelineFrom"), _timelineFromUsec);
+    auto* through = addBound(tr("Through"), QStringLiteral("timelineThrough"), _timelineThroughUsec);
+    auto* status = new QLabel(tr("Playback and seeking use this range. The transition filter stays unchanged."), &dialog);
+    status->setWordWrap(true);
+    layout->addRow(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (setTimelineWindow(usec(from->value()), usec(through->value())))
+        {
+            dialog.accept();
+        }
+        else
+        {
+            status->setText(tr("Choose an ordered range containing at least one transition."));
+        }
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(_tableModel, &QAbstractItemModel::modelAboutToBeReset, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted)
+    {
+        seekWithinTimeline();
+    }
+}
+
+void SidepanelReplay::zoomTimeline(bool zoomIn)
+{
+    const auto& events = _log.transitions;
+    if (events.empty() || _currentRow < 0)
+    {
+        return;
+    }
+    const auto duration = events.back().timeUsec;
+    const auto width = _timelineThroughUsec - _timelineFromUsec;
+    const auto newWidth = zoomIn ? std::max<qint64>(1, width / 2)
+                                 : std::max<qint64>(1, width >= duration - width ? duration : width * 2);
+    if (newWidth <= duration)
+    {
+        const auto center = events[_currentRow].timeUsec;
+        const auto start = std::clamp(center - newWidth / 2, qint64(0), duration - newWidth);
+        if (setTimelineWindow(start, start + newWidth))
+        {
+            seekWithinTimeline();
+        }
+    }
+}
+
 void SidepanelReplay::seek(int row, bool focusSubtree)
 {
     if (row < 0 || row >= static_cast<int>(_log.transitions.size()))
     {
         return;
+    }
+    if (row < ui->timeSlider->minimum() || row > ui->timeSlider->maximum())
+    {
+        // A table or transition-number seek can pan the timeline without changing its span.
+        const auto width = _timelineThroughUsec - _timelineFromUsec;
+        const auto center = _log.transitions[row].timeUsec;
+        const auto start = std::clamp(center - width / 2, qint64(0), _log.transitions.back().timeUsec - width);
+        setTimelineWindow(start, start + width);
     }
     if (row != _currentRow)
     {
@@ -646,8 +804,10 @@ void SidepanelReplay::updateGraph(int row)
 void SidepanelReplay::updateFilter()
 {
     const QSignalBlocker blockSelection(ui->tableView->selectionModel());
-    _filter->setFilter(ui->lineEditFilter->text().trimmed(), usec(ui->timeFrom->value()),
+    _filter->setFilter(ui->lineEditFilter->text().trimmed(), ui->lineEditExclude->text().trimmed(),
+                       usec(ui->timeFrom->value()),
                        usec(ui->timeThrough->value()));
+    ui->exportButton->setEnabled(!_log.nodes.empty());
     highlightCurrentRow(false);
 }
 
@@ -668,9 +828,9 @@ void SidepanelReplay::on_pushButtonPlay_toggled(bool checked)
         }
         return;
     }
-    if (_currentRow < 0 || _currentRow == static_cast<int>(_log.transitions.size()) - 1)
+    if (_currentRow < 0 || _currentRow == ui->timeSlider->maximum())
     {
-        seek(0);
+        seek(ui->timeSlider->minimum());
     }
     _playClock.start();
     _playTimer->start();
@@ -698,15 +858,16 @@ void SidepanelReplay::onPlayUpdate()
         return;
     }
     const auto& events = _log.transitions;
-    const auto goal = std::min(static_cast<double>(events.back().timeUsec), playbackPosition());
-    const auto next = std::upper_bound(events.begin() + _currentRow, events.end(), goal,
+    const auto timelineEnd = events.begin() + ui->timeSlider->maximum() + 1;
+    const auto goal = std::min(static_cast<double>(std::prev(timelineEnd)->timeUsec), playbackPosition());
+    const auto next = std::upper_bound(events.begin() + _currentRow, timelineEnd, goal,
         [](double time, const Replay::Transition& transition) { return time < transition.timeUsec; });
     const int row = static_cast<int>(next - events.begin()) - 1;
     if (row != _currentRow)
     {
         seek(row);
     }
-    if (next == events.end())
+    if (next == timelineEnd)
     {
         ui->pushButtonPlay->setChecked(false);
     }
@@ -774,4 +935,37 @@ void SidepanelReplay::showProfile()
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     dialog.exec();
+}
+
+void SidepanelReplay::exportFilteredTransitions()
+{
+    ui->pushButtonPlay->setChecked(false);
+    QSettings settings;
+    const auto directory = settings.value("SidepanelReplay.lastExportDirectory", QDir::homePath()).toString();
+    QFileDialog dialog(this, tr("Export filtered transitions"), directory, tr("JSON files (*.json)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setDefaultSuffix(QStringLiteral("json"));
+    dialog.selectFile(QStringLiteral("transitions.json"));
+    connect(_tableModel, &QAbstractItemModel::modelAboutToBeReset, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+
+    const auto path = dialog.selectedFiles().first();
+    std::vector<int> rows;
+    rows.reserve(_filter->rowCount());
+    for (int i = 0; i < _filter->rowCount(); ++i)
+    {
+        rows.push_back(_filter->mapToSource(_filter->index(i, 0)).row());
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || !Replay::writeQueryJson(file, _log, rows) || !file.commit())
+    {
+        QMessageBox::warning(this, tr("Could not export filtered transitions"), file.errorString());
+        return;
+    }
+    settings.setValue("SidepanelReplay.lastExportDirectory", QFileInfo(path).absolutePath());
 }
