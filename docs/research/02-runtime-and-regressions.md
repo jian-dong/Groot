@@ -74,3 +74,14 @@ The monitor-enabled build used public BehaviorTree.CPP 4.11.1 at `365b2e499d34ba
 | `BT::TreeNode::executeTick()` | `ev_3b3589744d6492c991699c22909e99762b1f262b85eadadda207621751993355` |
 
 The ELF inspection identifies linked functions. The `nodeReplacement` and `dummyStopsRunningBranch` cases establish behavior over a real loopback publisher, including cancellation of an active threaded action, restoration and output remapping. The fixtures use cooperating actions and do not measure cancellation latency for other executors.
+
+## Monitor session extraction
+
+The monitor-enabled build used BehaviorTree.CPP 4.11.1 at `365b2e499d34ba1220588188a7aa045158909b0f` with the Workbench dummy patch. In the rebuilt `workbench_tests`, `nm -C` and `readelf --debug-dump=frames` located the functions moved into `MonitorSession`. The executable SHA-256 was `d7ad5cb21bb7e129ecce09ab54154fde9154ba47c96b022e8b1641f33e90b6ce`.
+
+| Function found in `.eh_frame` | REA `inspect_elf_unwind_ranges` offset, limit | Evidence |
+| --- | --- | --- |
+| `MonitorSession::disconnectGracefully()` | `3534`, `1` | `ev_3268c8fad7b7abcb6e513e1c0f7a1213b8adae8e9b999d8a845042a25e9c7e46` |
+| `MonitorSession::processRequest()` | `3571`, `1` | `ev_ab3eefeb90a390e1f640a23b6418bca014d01db245cd6dc4b7c2ed277dc2316f` |
+
+The ELF evidence identifies linked functions. Tests run with `QT_QPA_PLATFORM=offscreen ./build/test/workbench_tests --gtest_filter='*Monitor*'` exercise direct session calls with a scripted loopback publisher and exercise the Qt adapter with the real publisher. Their coverage includes reply validation and command ordering on loopback.

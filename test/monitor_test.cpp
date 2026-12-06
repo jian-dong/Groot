@@ -25,6 +25,7 @@
 #include <optional>
 #include <thread>
 #include <utility>
+#include <zmq.hpp>
 
 #include "bt_editor/mainwindow.h"
 #include "bt_editor/replay_log.h"

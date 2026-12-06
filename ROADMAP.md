@@ -18,6 +18,7 @@
 - [x] Verify saved debugger hooks, quick breakpoint responses, structured Blackboard entries, and the independent replay timeline and JSON export.
 - [x] Verify runtime dummy results and restoration for threaded actions and running branches on the patched 4.11.1 executor.
 - [x] Run the Workbench suites directly with GoogleTest in CI, using a pinned test submodule.
+- [x] Verify monitor session lifecycle and protocol handling directly with a scripted loopback publisher, alongside the real runtime debugger tests.
 
 ## Distribution
 

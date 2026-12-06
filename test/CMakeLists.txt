@@ -14,5 +14,5 @@ add_executable(workbench_tests
     ${GROOT_APP_RESOURCES} ../test_data/test_files.qrc)
 target_link_libraries(workbench_tests PRIVATE GTest::gtest Qt6::Test behavior_tree_editor)
 if(GROOT_ENABLE_MONITOR)
-    target_sources(workbench_tests PRIVATE monitor_test.cpp)
+    target_sources(workbench_tests PRIVATE monitor_session_test.cpp monitor_test.cpp)
 endif()

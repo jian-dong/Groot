@@ -92,7 +92,8 @@ target_include_directories(behavior_tree_editor PUBLIC "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(behavior_tree_editor PUBLIC QtNodeEditor BT::behaviortree_cpp)
 target_link_libraries(behavior_tree_editor PRIVATE SQLite::SQLite3 Qt6::Concurrent)
 if(GROOT_ENABLE_MONITOR)
-    target_sources(behavior_tree_editor PRIVATE bt_editor/sidepanel_monitor.cpp)
+    target_sources(behavior_tree_editor PRIVATE
+        bt_editor/monitor_session.cpp bt_editor/sidepanel_monitor.cpp)
     target_compile_definitions(behavior_tree_editor PUBLIC ZMQ_FOUND)
     target_link_libraries(behavior_tree_editor PUBLIC cppzmq)
 endif()
