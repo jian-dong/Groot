@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <nodes/Node>
 #include <deque>
-#include <behaviortree_cpp_v3/bt_factory.h>
+#include <behaviortree_cpp/bt_factory.h>
 
 using BT::NodeStatus;
 using BT::NodeType;
@@ -56,6 +56,7 @@ GraphicMode getGraphicModeFromString(const QString& str);
 const char* toStr(GraphicMode type);
 
 const NodeModels& BuiltinNodeModels();
+const NodeModels& LegacyBuiltinNodeModels();
 
 //--------------------------------
 struct AbstractTreeNode

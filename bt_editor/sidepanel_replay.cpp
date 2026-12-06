@@ -1,507 +1,777 @@
 #include "sidepanel_replay.h"
 #include "ui_sidepanel_replay.h"
 
+#include "mainwindow.h"
+
+#include <QBitArray>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
-#include <QtConcurrent/QtConcurrentRun>
-#include <QFileInfo>
 #include <QFileDialog>
-#include <QSettings>
-#include <QKeyEvent>
-#include <QStandardItem>
-#include <QModelIndex>
-#include <QTimer>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QInputDialog>
+#include <QLocale>
 #include <QMessageBox>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSortFilterProxyModel>
+#include <QStandardItemModel>
+#include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 
-#include "bt_editor_base.h"
-#include "mainwindow.h"
-#include "utils.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <set>
 
+namespace
+{
 
-SidepanelReplay::SidepanelReplay(QWidget *parent) :
-    QFrame(parent),
-    ui(new Ui::SidepanelReplay),
-    _prev_row(-1),
-    _parent(parent)
+QString statusName(NodeStatus status)
+{
+    return QString::fromStdString(BT::toStr(status));
+}
+
+QColor statusColor(NodeStatus status)
+{
+    switch (status)
+    {
+    case NodeStatus::SUCCESS: return QColor(170, 223, 175);
+    case NodeStatus::FAILURE: return QColor(245, 180, 179);
+    case NodeStatus::RUNNING: return QColor(245, 202, 132);
+    case NodeStatus::SKIPPED: return QColor(188, 203, 238);
+    case NodeStatus::IDLE: return QColor(223, 225, 228);
+    }
+    return {};
+}
+
+qint64 usec(double seconds)
+{
+    const double microseconds = seconds * 1000000.0;
+    return microseconds >= static_cast<double>(std::numeric_limits<qint64>::max())
+        ? std::numeric_limits<qint64>::max() : std::llround(microseconds);
+}
+
+struct ReplayFileResult
+{
+    std::optional<Replay::Log> log;
+    std::vector<Replay::DatabaseSession> sessions;
+    QString error;
+};
+
+ReplayFileResult readLogFile(const QString& path, std::optional<qint64> session = std::nullopt)
+{
+    ReplayFileResult result;
+    try
+    {
+        if (session)
+        {
+            result.log = Replay::readDatabase(path, *session);
+            return result;
+        }
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+        {
+            result.error = file.errorString();
+            return result;
+        }
+        if (file.peek(16) == QByteArray("SQLite format 3\0", 16))
+        {
+            file.close();
+            result.sessions = Replay::databaseSessions(path);
+            if (result.sessions.size() == 1)
+            {
+                result.log = Replay::readDatabase(path, result.sessions.front().id);
+                result.sessions.clear();
+            }
+        }
+        else
+        {
+            const auto content = file.readAll();
+            if (file.error() != QFileDevice::NoError)
+            {
+                result.error = file.errorString();
+            }
+            else if (content.size() != file.size())
+            {
+                result.error = QCoreApplication::translate("SidepanelReplay", "The file changed while it was being read.");
+            }
+            else
+            {
+                result.log = Replay::read(content);
+            }
+        }
+    }
+    catch (const std::exception& exception)
+    {
+        result.error = QString::fromUtf8(exception.what());
+    }
+    return result;
+}
+
+std::optional<qint64> chooseLogSession(QWidget* parent, const std::vector<Replay::DatabaseSession>& sessions)
+{
+    QStringList labels;
+    for (const auto& entry : sessions)
+    {
+        labels << QCoreApplication::translate("SidepanelReplay", "Session %1 · %2").arg(entry.id).arg(entry.date);
+    }
+    bool accepted = false;
+    const auto selected = QInputDialog::getItem(parent,
+        QCoreApplication::translate("SidepanelReplay", "Execution log sessions"),
+        QCoreApplication::translate("SidepanelReplay", "Recording"), labels, 0, false, &accepted);
+    const auto index = labels.indexOf(selected);
+    if (!accepted || index < 0)
+    {
+        return std::nullopt;
+    }
+    return sessions.at(index).id;
+}
+
+} // namespace
+
+class ReplayTransitionModel : public QAbstractTableModel
+{
+public:
+    ReplayTransitionModel(Replay::Log& log, QObject* parent)
+        : QAbstractTableModel(parent), _log(log)
+    {}
+
+    void replace(Replay::Log log)
+    {
+        beginResetModel();
+        _log = std::move(log);
+        endResetModel();
+    }
+
+    int rowCount(const QModelIndex& parent = {}) const override
+    {
+        return parent.isValid() ? 0 : static_cast<int>(_log.transitions.size());
+    }
+
+    int columnCount(const QModelIndex& parent = {}) const override
+    {
+        return parent.isValid() ? 0 : 4;
+    }
+
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override
+    {
+        if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        {
+            return {};
+        }
+        switch (section)
+        {
+        case 0: return SidepanelReplay::tr("Time (s)");
+        case 1: return SidepanelReplay::tr("Node");
+        case 2: return SidepanelReplay::tr("Previous");
+        case 3: return SidepanelReplay::tr("Status");
+        }
+        return {};
+    }
+
+    QVariant data(const QModelIndex& index, int role) const override
+    {
+        if (!index.isValid() || index.row() >= rowCount())
+        {
+            return {};
+        }
+
+        const auto& transition = _log.transitions[index.row()];
+        const auto& node = _log.nodes[transition.node];
+        switch (index.column())
+        {
+        case 0:
+            if (role == Qt::DisplayRole)
+            {
+                return QString::number(transition.timeUsec / 1000000.0, 'f', 6);
+            }
+            if (role == Qt::ToolTipRole &&
+                _log.epochUsec <= std::numeric_limits<qint64>::max() - transition.timeUsec)
+            {
+                return SidepanelReplay::tr("Source timestamp (µs): %1")
+                    .arg(_log.epochUsec + transition.timeUsec);
+            }
+            break;
+        case 1:
+            if (role == Qt::DisplayRole)
+            {
+                return node.instanceName;
+            }
+            if (role == Qt::ToolTipRole)
+            {
+                auto text = SidepanelReplay::tr("%1 / %2 (%3, UID %4)")
+                    .arg(_log.subtrees[node.subtree].name, node.instanceName, node.registrationId)
+                    .arg(node.uid);
+                const auto annotation = _log.annotations.find(index.row());
+                if (annotation != _log.annotations.end())
+                {
+                    text += QStringLiteral("\n") + annotation->second;
+                }
+                return QStringLiteral("<qt>%1</qt>").arg(text.toHtmlEscaped().replace("\n", "<br>"));
+            }
+            break;
+        case 2:
+        case 3: {
+            const auto status = index.column() == 2 ? transition.previous : transition.status;
+            if (role == Qt::DisplayRole)
+            {
+                return statusName(status);
+            }
+            if (role == Qt::BackgroundRole)
+            {
+                return statusColor(status);
+            }
+            if (role == Qt::ForegroundRole)
+            {
+                return QColor(Qt::black);
+            }
+            break;
+        }
+        }
+        return {};
+    }
+
+private:
+    Replay::Log& _log;
+};
+
+class ReplayTransitionFilter : public QSortFilterProxyModel
+{
+public:
+    ReplayTransitionFilter(const Replay::Log& log, QObject* parent)
+        : QSortFilterProxyModel(parent), _log(log)
+    {}
+
+    void setFilter(QString text, qint64 from, qint64 through)
+    {
+        _text = std::move(text);
+        _from = from;
+        _through = through;
+        if (!_text.isEmpty())
+        {
+            _matchingNodes.resize(static_cast<int>(_log.nodes.size()));
+            for (int i = 0; i < _matchingNodes.size(); ++i)
+            {
+                _matchingNodes.setBit(i, matchesNode(_log.nodes[i]));
+            }
+        }
+        invalidateFilter();
+    }
+
+    void clearNodeMatches()
+    {
+        _matchingNodes.clear();
+    }
+
+    bool matchesNode(const Replay::Node& node) const
+    {
+        return _text.isEmpty() || node.instanceName.contains(_text, Qt::CaseInsensitive) ||
+               node.registrationId.contains(_text, Qt::CaseInsensitive);
+    }
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex&) const override
+    {
+        const auto& transition = _log.transitions[row];
+        if (transition.timeUsec < _from || transition.timeUsec > _through)
+        {
+            return false;
+        }
+        return _text.isEmpty() || (_matchingNodes.isEmpty() ? matchesNode(_log.nodes[transition.node])
+                                                           : _matchingNodes.testBit(transition.node));
+    }
+
+private:
+    const Replay::Log& _log;
+    QBitArray _matchingNodes;
+    QString _text;
+    qint64 _from = 0;
+    qint64 _through = 0;
+};
+
+SidepanelReplay::SidepanelReplay(QWidget* parent)
+    : QFrame(parent),
+      ui(new Ui::SidepanelReplay),
+      _tableModel(new ReplayTransitionModel(_log, this)),
+      _filter(new ReplayTransitionFilter(_log, this)),
+      _playTimer(new QTimer(this))
 {
     ui->setupUi(this);
 
-    _table_model = new QStandardItemModel(0,4, this);
-
-    _table_model->setHeaderData(0,Qt::Horizontal, "Time");
-    _table_model->setHeaderData(1,Qt::Horizontal, "Node Name");
-    _table_model->setHeaderData(2,Qt::Horizontal, "Previous");
-    _table_model->setHeaderData(3,Qt::Horizontal, "Status");
-
-    ui->tableView->setModel(_table_model);
+    _filter->setSourceModel(_tableModel);
+    connect(_tableModel, &QAbstractItemModel::modelAboutToBeReset,
+            _filter, &ReplayTransitionFilter::clearNodeMatches);
+    ui->tableView->setModel(_filter);
     ui->tableView->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    ui->tableView->setColumnWidth(0, 94);
+    ui->tableView->setColumnWidth(2, 74);
+    ui->tableView->setColumnWidth(3, 74);
+    connect(ui->tableView->selectionModel(), &QItemSelectionModel::currentRowChanged,
+            this, [this](const QModelIndex& index) {
+        if (index.isValid() && !ui->pushButtonPlay->isChecked())
+        {
+            seek(_filter->mapToSource(index).row(), true);
+        }
+    });
+    connect(ui->tableView, &QTableView::clicked, this, [this](const QModelIndex& index) {
+        if (!ui->pushButtonPlay->isChecked())
+        {
+            seek(_filter->mapToSource(index).row(), true);
+        }
+    });
+    connect(ui->lineEditFilter, &QLineEdit::textChanged, this, &SidepanelReplay::updateFilter);
+    connect(ui->timeFrom, qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this, &SidepanelReplay::updateFilter);
+    connect(ui->timeThrough, qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this, &SidepanelReplay::updateFilter);
+    for (double rate : {0.25, 0.5, 1.0, 2.0, 4.0, 8.0})
+    {
+        ui->playSpeed->addItem(tr("%1×").arg(QLocale().toString(rate)), rate);
+    }
+    ui->playSpeed->setCurrentIndex(2);
+    connect(ui->playSpeed, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &SidepanelReplay::onSpeedChanged);
+    connect(ui->profileButton, &QPushButton::clicked, this, &SidepanelReplay::showProfile);
 
-    _layout_update_timer = new QTimer(this);
-    _layout_update_timer->setSingleShot(true);
-    connect( _layout_update_timer, &QTimer::timeout, this, &SidepanelReplay::onTimerUpdate );
-
-
-    _play_timer = new QTimer(this);
-    _play_timer->setSingleShot(true);
-    connect( _play_timer, &QTimer::timeout, this, &SidepanelReplay::onPlayUpdate );
-
-    ui->tableView->installEventFilter(this);
+    _playTimer->setInterval(16);
+    _playTimer->setTimerType(Qt::PreciseTimer);
+    connect(_playTimer, &QTimer::timeout, this, &SidepanelReplay::onPlayUpdate);
+    resetTimeline();
 }
 
 SidepanelReplay::~SidepanelReplay()
 {
+    _playTimer->stop();
+    ui->tableView->setModel(nullptr);
+    delete _filter;
+    delete _tableModel;
     delete ui;
 }
 
 void SidepanelReplay::clear()
 {
-    _table_model->setColumnCount(4);
-    _table_model->setRowCount(0);
+    ++_fileLoadRevision;
+    _tableModel->replace({});
+    resetTimeline();
 }
 
-void SidepanelReplay::updateTableModel(const AbsBehaviorTree& locaded_tree)
+void SidepanelReplay::resetTimeline()
 {
-    _table_model->setColumnCount(4);
-    _table_model->setRowCount(0);
+    const bool loaded = !_log.nodes.empty();
+    const bool hasEvents = !_log.transitions.empty();
+    const auto duration = hasEvents ? _log.transitions.back().timeUsec / 1000000.0 : 0.0;
+    const auto maximum = std::max(0, static_cast<int>(_log.transitions.size()) - 1);
 
-    const size_t transitions_count = _transitions.size();
-
-    auto createStatusItem = [](NodeStatus status) -> QStandardItem*
-    {
-        QStandardItem* item = nullptr;
-        switch (status)
-        {
-        case NodeStatus::SUCCESS:{
-            item = new QStandardItem("SUCCESS");
-            item->setBackground(QColor::fromRgb(22, 255, 22));
-        } break;
-        case NodeStatus::FAILURE:{
-            item = new QStandardItem("FAILURE");
-            item->setBackground(QColor::fromRgb(255, 22, 22));
-        } break;
-        case NodeStatus::RUNNING:{
-            item = new QStandardItem("RUNNING");
-            item->setBackground(QColor::fromRgb(250, 160, 20));
-        } break;
-        case NodeStatus::IDLE:{
-            item = new QStandardItem("IDLE");
-            item->setBackground(QColor::fromRgb(222, 222, 222));
-        } break;
-        }
-        item->setForeground(QColor::fromRgb(0, 0, 0));
-        return item;
-    };
-
-    if(  transitions_count > 0)
-    {
-        double previous_timestamp = 0;
-        const double first_timestamp = _transitions.front().timestamp;
-
-        for(size_t row=0; row < transitions_count; row++)
-        {
-            auto& trans = _transitions[row];
-            auto node  = locaded_tree.node( trans.index );
-
-            QString timestamp;
-            timestamp.sprintf("%.3f", trans.timestamp - first_timestamp);
-
-            auto timestamp_item = new QStandardItem( timestamp );
-            timestamp.sprintf("absolute time: %.3f", trans.timestamp);
-            timestamp_item->setToolTip( timestamp );
-
-            if(  (trans.timestamp - previous_timestamp) >= 0.001 || row == transitions_count-1)
-            {
-                _timepoint.push_back( {trans.timestamp, row}  );
-                previous_timestamp = trans.timestamp;
-
-                auto font = timestamp_item->font();
-                font.setBold(true);
-                timestamp_item->setFont(font);
-            }
-
-            QList<QStandardItem *> rowData;
-            rowData << timestamp_item;
-            rowData << new QStandardItem( node->instance_name );
-            rowData << createStatusItem( trans.prev_status );
-            rowData << createStatusItem( trans.status );
-            _table_model->appendRow(rowData);
-        }
-
-        emit _table_model->dataChanged( _table_model->index(0,0), _table_model->index( transitions_count-1, 3) );
-
-        ui->tableView->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-        ui->tableView->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-        ui->tableView->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-        ui->tableView->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-        ui->tableView->verticalHeader()->minimumSize();
-    }
-
-    ui->label->setText( QString("of %1").arg( _timepoint.size() ) );
-
+    _playTimer->stop();
+    _playClock.invalidate();
+    _playStartUsec = 0.0;
+    _currentRow = -1;
+    const QSignalBlocker blockPlay(ui->pushButtonPlay);
+    const QSignalBlocker blockSlider(ui->timeSlider);
+    const QSignalBlocker blockSpin(ui->spinBox);
+    const QSignalBlocker blockFrom(ui->timeFrom);
+    const QSignalBlocker blockThrough(ui->timeThrough);
+    ui->pushButtonPlay->setChecked(false);
+    ui->pushButtonPlay->setEnabled(hasEvents);
+    ui->pushButtonPlay->setToolTip(tr("Play the recorded log"));
+    ui->tableView->setEnabled(true);
+    ui->playSpeed->setEnabled(hasEvents);
+    ui->timeSlider->setRange(0, maximum);
+    ui->timeSlider->setValue(0);
+    ui->timeSlider->setEnabled(hasEvents);
+    ui->spinBox->setRange(0, maximum);
     ui->spinBox->setValue(0);
-    ui->spinBox->setMaximum( std::max(0 , (int)_timepoint.size()-1) );
-    ui->spinBox->setEnabled( !_timepoint.empty() );
-    ui->timeSlider->setValue( 0 );
-    ui->timeSlider->setMaximum( std::max(0 , (int)_timepoint.size()-1) );
-    ui->timeSlider->setEnabled( !_timepoint.empty() );
-    ui->pushButtonPlay->setEnabled( !_timepoint.empty() );
+    ui->spinBox->setEnabled(hasEvents);
+    ui->timeFrom->setMaximum(duration);
+    ui->timeFrom->setValue(0);
+    ui->timeFrom->setEnabled(hasEvents);
+    ui->timeThrough->setMaximum(duration);
+    ui->timeThrough->setValue(duration);
+    ui->timeThrough->setEnabled(hasEvents);
+    ui->lineEditFilter->setEnabled(loaded);
+    ui->profileButton->setEnabled(loaded);
+    ui->label->setText(tr("of %1").arg(maximum));
+    updateFilter();
+    if (hasEvents)
+    {
+        seek(0);
+    }
 }
 
 void SidepanelReplay::on_LoadLog()
 {
-    QSettings settings;
-    QString directory_path  = settings.value("SidepanelReplay.lastLoadDirectory",
-                                             QDir::homePath() ).toString();
-
-    QString fileName = QFileDialog::getOpenFileName(this,
-                                                    tr("Open Flow Scene"), directory_path,
-                                                    tr("Flatbuffers log (*.fbl)"));
-
-    if (fileName.isEmpty() || !QFileInfo::exists(fileName))
+    if (_fileLoadInProgress)
     {
         return;
     }
-    QFile file(fileName);
-
-    if (!file.open(QIODevice::ReadOnly)){
-        return;
+    const QSettings settings;
+    const auto directory = settings.value("SidepanelReplay.lastLoadDirectory", QDir::homePath()).toString();
+    const auto path = QFileDialog::getOpenFileName(this, tr("Open execution log"), directory,
+        tr("Execution logs (*.btlog *.fbl *.btdb *.db3);;Binary logs (*.btlog *.fbl);;"
+           "SQLite logs (*.btdb *.db3)"));
+    if (!path.isEmpty())
+    {
+        loadLogFileAsync(path, std::nullopt);
     }
-
-    directory_path = QFileInfo(fileName).absolutePath();
-    settings.setValue("SidepanelReplay.lastLoadDirectory", directory_path);
-    settings.sync();
-
-    QByteArray content = file.readAll();
-    loadLog( content );
 }
 
-void SidepanelReplay::loadLog(const QByteArray &content)
+void SidepanelReplay::loadLogFileAsync(const QString& path, std::optional<qint64> session)
 {
-    const char* buffer = reinterpret_cast<const char*>(content.data());
-
-    // how many bytes did we read off the disk (uoffset_t aka uint32_t)
-    const auto read_bytes = content.size();
-
-    // we need at least 4 bytes to read the bt_header_size
-    if( read_bytes < 4 ) {
-        QMessageBox::warning( this, "Log file is empty",
-                             "Failed to load this file.\n"
-                             "This Log file is empty");
-        return;
-    }
-    
-    // read the length of the header section from the file
-    const size_t bt_header_size = flatbuffers::ReadScalar<uint32_t>(buffer);
-
-    // if the length of the header goes past the end of the file, it is invalid
-    if( (bt_header_size == 0) || (bt_header_size > read_bytes) ) {
-        QMessageBox::warning( this, "Log file is corrupt",
-                             "Failed to load this file.\n"
-                             "This Log file corrupted or truncated");
-        return;
-    }
-
-    flatbuffers::Verifier verifier( reinterpret_cast<const uint8_t*>(buffer+4),
-                                   size_t(content.size() -4));
-
-    bool valid_tree = Serialization::VerifyBehaviorTreeBuffer(verifier);
-    if( ! valid_tree )
-    {
-        QMessageBox::warning( this, "Flatbuffer verification failed",
-                             "Failed to load this file.\n"
-                             "Its format is not compatible with the current one");
-        return;
-    }
-
-
-    auto fb_behavior_tree = Serialization::GetBehaviorTree( &buffer[4] );
-
-
-    auto res_pair = BuildTreeFromFlatbuffers( fb_behavior_tree );
-
-    _loaded_tree  = res_pair.first;
-    const auto& uid_to_index = res_pair.second;
-
-    for (const auto& tree_node: _loaded_tree.nodes() )
-    {
-        const QString& ID = tree_node.model.registration_ID;
-        if( BuiltinNodeModels().count( ID ) == 0)
+    const auto revision = ++_fileLoadRevision;
+    _fileLoadInProgress = true;
+    setCursor(Qt::BusyCursor);
+    using Result = std::shared_ptr<ReplayFileResult>;
+    auto* watcher = new QFutureWatcher<Result>(this);
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, path, revision] {
+        auto result = watcher->result();
+        watcher->deleteLater();
+        _fileLoadInProgress = false;
+        unsetCursor();
+        if (revision != _fileLoadRevision)
         {
-            emit addNewModel( tree_node.model );
+            return;
         }
-    }
-
-    emit loadBehaviorTree( _loaded_tree, "BehaviorTree" );
-
-    _transitions.clear();
-    _transitions.reserve( (content.size() - 4 - bt_header_size) / 12 );
-
-    int idle_counter = _loaded_tree.nodes().size();
-    const int total_nodes = _loaded_tree.nodes().size();
-    int nearest_restart_transition_index = 0;
-
-    for (size_t offset = 4+bt_header_size; offset < content.size(); offset += 12)
-    {
-        Transition transition;
-        const double t_sec  = flatbuffers::ReadScalar<uint32_t>( &buffer[offset] );
-        const double t_usec = flatbuffers::ReadScalar<uint32_t>( &buffer[offset+4] );
-        double timestamp = t_sec + t_usec* 0.000001;
-        transition.timestamp = timestamp;
-        const uint16_t uid = flatbuffers::ReadScalar<uint16_t>(&buffer[offset+8]);
-        transition.index = uid_to_index.at(uid);
-        transition.prev_status = convert(flatbuffers::ReadScalar<Serialization::NodeStatus>(&buffer[offset+10] ));
-        transition.status      = convert(flatbuffers::ReadScalar<Serialization::NodeStatus>(&buffer[offset+11] ));
-        transition.is_tree_restart = false;
-
-        if(transition.index == 1 &&
-                (transition.status == NodeStatus::RUNNING || transition.status == NodeStatus::IDLE) &&
-                idle_counter >= total_nodes - 1){
-            transition.is_tree_restart = true;
-            nearest_restart_transition_index = _transitions.size();
+        if (!result->error.isEmpty())
+        {
+            QMessageBox::warning(this, tr("Could not load execution log"), result->error);
         }
-
-        if(transition.prev_status != NodeStatus::IDLE && transition.status == NodeStatus::IDLE)
-            idle_counter++;
-        else if(transition.prev_status == NodeStatus::IDLE && transition.status != NodeStatus::IDLE)
-            idle_counter--;
-
-        transition.nearest_restart_transition_index = nearest_restart_transition_index;
-
-        _transitions.push_back(transition);
-    }
-
-    _timepoint.clear();
-    _prev_row = -1;
-    updateTableModel(_loaded_tree);
-
-
-    // We need to lock the nodes after they are loaded
-    auto main_win = dynamic_cast<MainWindow*>( _parent );
-    main_win->lockEditing(true);
+        else if (result->log)
+        {
+            displayLog(std::move(*result->log));
+            QSettings().setValue("SidepanelReplay.lastLoadDirectory", QFileInfo(path).absolutePath());
+        }
+        else if (!result->sessions.empty())
+        {
+            const auto picked = chooseLogSession(this, result->sessions);
+            if (picked && revision == _fileLoadRevision)
+            {
+                loadLogFileAsync(path, picked);
+            }
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([path, session] {
+        return std::make_shared<ReplayFileResult>(readLogFile(path, session));
+    }));
 }
 
+bool SidepanelReplay::openLogFile(const QString& path, QString* error)
+{
+    if (error)
+    {
+        error->clear();
+    }
+    if (path.isEmpty())
+    {
+        return false;
+    }
+    ++_fileLoadRevision;
+    auto result = readLogFile(path);
+    if (!result.sessions.empty())
+    {
+        const auto session = chooseLogSession(this, result.sessions);
+        if (!session)
+        {
+            return false;
+        }
+        result = readLogFile(path, session);
+    }
+    if (!result.log)
+    {
+        if (error)
+        {
+            *error = std::move(result.error);
+        }
+        return false;
+    }
+    displayLog(std::move(*result.log));
+    QSettings().setValue("SidepanelReplay.lastLoadDirectory", QFileInfo(path).absolutePath());
+    return true;
+}
+
+bool SidepanelReplay::loadLog(const QByteArray& content, QString* error)
+{
+    ++_fileLoadRevision;
+    if (error)
+    {
+        error->clear();
+    }
+    Replay::Log parsed;
+    try
+    {
+        parsed = Replay::read(content);
+    }
+    catch (const std::exception& exception)
+    {
+        if (error)
+        {
+            *error = QString::fromUtf8(exception.what());
+        }
+        return false;
+    }
+    displayLog(std::move(parsed));
+    return true;
+}
+
+void SidepanelReplay::displayLog(Replay::Log parsed)
+{
+    _playTimer->stop();
+    emit logAboutToLoad();
+    std::set<QString> registered;
+    for (const auto& subtree : parsed.subtrees)
+    {
+        for (const auto& node : subtree.tree.nodes())
+        {
+            const auto& id = node.model.registration_ID;
+            if (BuiltinNodeModels().count(id) == 0 && registered.insert(id).second)
+            {
+                emit addNewModel(node.model);
+            }
+        }
+    }
+    for (const auto& subtree : parsed.subtrees)
+    {
+        emit loadBehaviorTree(subtree.tree, subtree.name);
+    }
+    if (auto* mainWindow = qobject_cast<MainWindow*>(window()))
+    {
+        mainWindow->lockEditing(true);
+    }
+
+    _tableModel->replace(std::move(parsed));
+    resetTimeline();
+}
 
 void SidepanelReplay::on_spinBox_valueChanged(int value)
 {
-    if( ui->timeSlider->value() != value)
-    {
-        ui->timeSlider->setValue( value );
-    }
-
-    int row = _timepoint[value].second;
-
-    ui->tableView->scrollTo( _table_model->index(row,0), QAbstractItemView::PositionAtCenter  );
-
-    onRowChanged( row );
+    seek(value);
 }
 
 void SidepanelReplay::on_timeSlider_valueChanged(int value)
 {
-    if( ui->spinBox->value() != value)
-    {
-        ui->spinBox->setValue( value );
-    }
-
-    int row = _timepoint[value].second;
-    ui->tableView->scrollTo( _table_model->index(row,0), QAbstractItemView::PositionAtCenter);
-
-    onRowChanged( row );
+    seek(value);
 }
 
-void SidepanelReplay::onRowChanged(int current_row)
+void SidepanelReplay::seek(int row, bool focusSubtree)
 {
-    current_row = std::min( current_row, _table_model->rowCount() -1 );
-    current_row = std::max( current_row, 0 );
-
-    if( _prev_row == current_row)
+    if (row < 0 || row >= static_cast<int>(_log.transitions.size()))
     {
-        // nothing to do
         return;
     }
-
-    // disable section resize, otherwise it will be SUPER slow
-    // We will refresh this in the callback of _layout_update_timer -> onTimerUpdate
-    ui->tableView->horizontalHeader()->setSectionResizeMode (QHeaderView::Fixed);
-    ui->tableView->verticalHeader()->setSectionResizeMode (QHeaderView::Fixed);
-
-    const auto selected_color   = QColor::fromRgb(210, 210, 210);
-    const auto unselected_color = QColor::fromRgb(255, 255, 255);
-
-    for (int row = std::max(0,_prev_row); row <= current_row; row++)
+    if (row != _currentRow)
     {
-        _table_model->item(row, 0)->setBackground( selected_color );
-        _table_model->item(row, 1)->setBackground( selected_color );
+        updateGraph(row);
+        _currentRow = row;
     }
-    for (int row = current_row+1; row <= _prev_row; row++)
+    if (!_playClock.isValid())
     {
-        _table_model->item(row, 0)->setBackground( unselected_color );
-        _table_model->item(row, 1)->setBackground( unselected_color );
+        _playStartUsec = _log.transitions[row].timeUsec;
     }
-
-    // cancel the refresh of the layout refresh
-    if( !_layout_update_timer->isActive() )
+    const QSignalBlocker blockSlider(ui->timeSlider);
+    const QSignalBlocker blockSpin(ui->spinBox);
+    ui->timeSlider->setValue(row);
+    ui->spinBox->setValue(row);
+    highlightCurrentRow(true);
+    if (focusSubtree)
     {
-        _layout_update_timer->stop();
+        const auto& node = _log.nodes[_log.transitions[row].node];
+        emit requestSubtree(_log.subtrees[node.subtree].name);
     }
-    _layout_update_timer->start(100);
-
-    const QString bt_name("BehaviorTree");
-
-    std::vector<std::pair<int, NodeStatus>>  node_status;
-    for(size_t index = 0; index < _loaded_tree.nodes().size(); index++ )
-    {
-        node_status.push_back( { index, NodeStatus::IDLE} );
-    }
-
-    for (int t = _transitions[current_row].nearest_restart_transition_index; t <= current_row; t++)
-    {
-        auto& trans = _transitions[t];
-        node_status.push_back( { trans.index, trans.status} );
-    }
-
-    emit changeNodeStyle( bt_name, node_status );
-
-    _prev_row = current_row;
 }
 
-void SidepanelReplay::updatedSpinAndSlider(int row)
+void SidepanelReplay::highlightCurrentRow(bool scroll)
 {
-    auto it = std::upper_bound( _timepoint.begin(), _timepoint.end(), row,
-                                []( int val, const std::pair<double,int>& a ) -> bool
+    auto* selection = ui->tableView->selectionModel();
+    const QSignalBlocker blockSelection(selection);
+    const auto index = _filter->mapFromSource(_tableModel->index(_currentRow, 0));
+    selection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    if (index.isValid() && scroll)
     {
-        return val < a.second;
-    } );
-
-    QSignalBlocker block_spin( ui->spinBox );
-    QSignalBlocker block_Slider( ui->timeSlider );
-
-    int index = (it - _timepoint.begin()) -1;
-    index = std::min( index, static_cast<int>(_timepoint.size()) -1 );
-    index = std::max( index, 0 );
-
-    ui->spinBox->setValue(index);
-    ui->timeSlider->setValue(index);
+        ui->tableView->scrollTo(index, QAbstractItemView::EnsureVisible);
+    }
 }
 
-
-bool SidepanelReplay::eventFilter(QObject *object, QEvent *event)
+void SidepanelReplay::updateGraph(int row)
 {
-    if( object == ui->tableView)
-    {
-        if (event->type() == QEvent::KeyPress)
+    std::vector<std::vector<Replay::NodeState>> updates(_log.subtrees.size());
+    auto addUpdate = [&](int nodeIndex) {
+        const auto& node = _log.nodes[nodeIndex];
+        const auto last = std::upper_bound(node.transitionRows.begin(), node.transitionRows.end(), row);
+        auto& changes = updates[node.subtree];
+        if (last == node.transitionRows.begin())
         {
-            QKeyEvent *key_event = static_cast<QKeyEvent *>(event);
+            changes.push_back({node.index, NodeStatus::IDLE, node.initialStatus});
+            return;
+        }
+        const auto& transition = _log.transitions[*std::prev(last)];
+        changes.push_back({node.index, transition.previous, transition.status});
+    };
 
-            int next_row = -1;
-            if( key_event->key() ==  Qt::Key_Down)
-            {
-                next_row = _prev_row +1;
-            }
-            else if( key_event->key() ==  Qt::Key_Up)
-            {
-                next_row = _prev_row -1;
-            }
-
-            if( next_row >= 0 && next_row < _table_model->rowCount() )
-            {
-                onRowChanged( next_row);
-                updatedSpinAndSlider( next_row );
-                ui->tableView->scrollTo( _table_model->index(next_row,0),
-                                         QAbstractItemView::EnsureVisible);
-            }
-            return true;
+    const auto first = std::min(row, _currentRow) + 1;
+    const auto last = std::max(row, _currentRow);
+    if (_currentRow < 0 || last - first >= static_cast<int>(_log.nodes.size()))
+    {
+        for (int i = 0; i < static_cast<int>(_log.nodes.size()); ++i)
+        {
+            addUpdate(i);
         }
     }
-    return false;
-}
-
-void SidepanelReplay::on_tableView_clicked(const QModelIndex &index)
-{
-    // disable during play
-    if( !ui->pushButtonPlay->isChecked())
+    else
     {
-        onRowChanged( index.row() );
-        updatedSpinAndSlider( index.row() );
+        std::vector<int> changed;
+        changed.reserve(last - first + 1);
+        for (int i = first; i <= last; ++i)
+        {
+            changed.push_back(_log.transitions[i].node);
+        }
+        std::sort(changed.begin(), changed.end());
+        changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+        for (const int node : changed)
+        {
+            addUpdate(node);
+        }
+    }
+    for (size_t subtree = 0; subtree < updates.size(); ++subtree)
+    {
+        if (!updates[subtree].empty())
+        {
+            emit changeNodeStyle(_log.subtrees[subtree].name, updates[subtree]);
+        }
     }
 }
 
-void SidepanelReplay::onTimerUpdate()
+void SidepanelReplay::updateFilter()
 {
-    ui->tableView->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    ui->tableView->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    ui->tableView->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    ui->tableView->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    const QSignalBlocker blockSelection(ui->tableView->selectionModel());
+    _filter->setFilter(ui->lineEditFilter->text().trimmed(), usec(ui->timeFrom->value()),
+                       usec(ui->timeThrough->value()));
+    highlightCurrentRow(false);
 }
 
 void SidepanelReplay::on_pushButtonPlay_toggled(bool checked)
 {
-    ui->timeSlider->setEnabled( !checked );
-    ui->spinBox->setEnabled( !checked );
-
-    if(checked)
+    const bool hasEvents = !_log.transitions.empty();
+    ui->timeSlider->setEnabled(!checked && hasEvents);
+    ui->spinBox->setEnabled(!checked && hasEvents);
+    ui->tableView->setEnabled(!checked);
+    ui->pushButtonPlay->setToolTip(checked ? tr("Pause playback") : tr("Play the recorded log"));
+    if (!checked || !hasEvents)
     {
-        _next_row = std::max(0, _prev_row);
-        onPlayUpdate();
+        _playTimer->stop();
+        if (_playClock.isValid())
+        {
+            _playStartUsec = playbackPosition();
+            _playClock.invalidate();
+        }
+        return;
     }
-    else{
-        ui->tableView->scrollTo( _table_model->index( _prev_row,0),
-                                 QAbstractItemView::PositionAtCenter);
+    if (_currentRow < 0 || _currentRow == static_cast<int>(_log.transitions.size()) - 1)
+    {
+        seek(0);
     }
+    _playClock.start();
+    _playTimer->start();
+}
+
+void SidepanelReplay::onSpeedChanged()
+{
+    if (_playClock.isValid())
+    {
+        _playStartUsec = playbackPosition();
+        _playClock.start();
+    }
+    _playRate = ui->playSpeed->currentData().toDouble();
+}
+
+double SidepanelReplay::playbackPosition() const
+{
+    return _playStartUsec + _playClock.nsecsElapsed() / 1000.0 * _playRate;
 }
 
 void SidepanelReplay::onPlayUpdate()
 {
-    if( !ui->pushButtonPlay->isChecked() || _transitions.empty() )
+    if (!ui->pushButtonPlay->isChecked() || _currentRow < 0)
     {
         return;
-    }  
-
-    using namespace std::chrono;
-    const int LAST_ROW = _transitions.size()-1;
-
-    _next_row = std::max(0, _next_row);
-    _next_row = std::min(LAST_ROW, _next_row);
-
-    const double TIME_DIFFERENCE_THRESHOLD = 0.01;
-
-    // move forward as long as timestamp difference is small.
-    while( _next_row < LAST_ROW -1 &&
-           (_transitions[_next_row+1].timestamp - _transitions[_next_row].timestamp) < TIME_DIFFERENCE_THRESHOLD )
-    {
-        _next_row++;
     }
-
-    onRowChanged( _next_row );
-    updatedSpinAndSlider( _next_row );
-    ui->tableView->scrollTo( _table_model->index(_next_row,0), QAbstractItemView::EnsureVisible  );
-
-    if( _next_row == LAST_ROW)
+    const auto& events = _log.transitions;
+    const auto goal = std::min(static_cast<double>(events.back().timeUsec), playbackPosition());
+    const auto next = std::upper_bound(events.begin() + _currentRow, events.end(), goal,
+        [](double time, const Replay::Transition& transition) { return time < transition.timeUsec; });
+    const int row = static_cast<int>(next - events.begin()) - 1;
+    if (row != _currentRow)
+    {
+        seek(row);
+    }
+    if (next == events.end())
     {
         ui->pushButtonPlay->setChecked(false);
-        return;
     }
-
-    const double prev_time = _transitions[_next_row].timestamp;
-    const double next_time = _transitions[_next_row+1].timestamp;
-    int delay_relative = (next_time - prev_time) * 1000;
-
-    _next_row++;
-    //qDebug() << "delay_relative " << delay_relative << " next_row " << _next_row << "\n";
-
-    _play_timer->start(delay_relative);
 }
 
-void SidepanelReplay::on_lineEditFilter_textChanged(const QString &filter_text)
+void SidepanelReplay::showProfile()
 {
-    for (int row=0; row < _table_model->rowCount(); row++ )
-    {
-        bool show = _table_model->item(row,1)->text().contains(filter_text, Qt::CaseInsensitive);
+    ui->pushButtonPlay->setChecked(false);
+    const auto from = usec(ui->timeFrom->value());
+    const auto through = usec(ui->timeThrough->value());
+    const auto stats = Replay::profile(_log, from, through);
 
-        if( show ){
-            ui->tableView->showRow(row);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Node execution profile"));
+    dialog.resize(850, 430);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* summary = new QLabel(tr("Running time and status entries from %1 to %2 seconds")
+        .arg(QLocale().toString(ui->timeFrom->value()), QLocale().toString(ui->timeThrough->value())));
+    layout->addWidget(summary);
+
+    auto* table = new QTableView(&dialog);
+    auto* model = new QStandardItemModel(table);
+    const QStringList headers{tr("Node"), tr("Tree instance"), tr("UID"), tr("Running (ms)"),
+                              tr("Entries"), tr("Idle"), tr("Running"), tr("Success"),
+                              tr("Failure"), tr("Skipped")};
+    model->setHorizontalHeaderLabels(headers);
+    auto number = [](QVariant value) {
+        auto* item = new QStandardItem();
+        item->setData(value, Qt::DisplayRole);
+        return item;
+    };
+    for (size_t i = 0; i < _log.nodes.size(); ++i)
+    {
+        const auto& node = _log.nodes[i];
+        if (!_filter->matchesNode(node))
+        {
+            continue;
         }
-        else{
-            ui->tableView->hideRow(row);
+        const auto& result = stats[i];
+        QList<QStandardItem*> items{new QStandardItem(node.instanceName),
+            new QStandardItem(_log.subtrees[node.subtree].name),
+            number(node.uid), number(result.runningUsec / 1000.0),
+            number(std::accumulate(result.statusCounts.begin(), result.statusCounts.end(), 0))};
+        for (const auto count : result.statusCounts)
+        {
+            items.push_back(number(count));
         }
+        model->appendRow(items);
     }
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setAlternatingRowColors(true);
+    table->setModel(model);
+    table->setSortingEnabled(true);
+    table->sortByColumn(3, Qt::DescendingOrder);
+    table->setColumnWidth(2, 60);
+    for (int column = 4; column < headers.size(); ++column)
+    {
+        table->setColumnWidth(column, 66);
+    }
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    layout->addWidget(table);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
 }

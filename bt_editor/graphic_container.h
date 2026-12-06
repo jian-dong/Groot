@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QWidget>
 #include <QLineEdit>
+#include <QPointer>
 
 #include "bt_editor_base.h"
 #include "editor_flowscene.h"
@@ -20,6 +21,7 @@ class GraphicContainer : public QObject
 public:
     explicit GraphicContainer(std::shared_ptr<QtNodes::DataModelRegistry> registry,
                               QWidget *parent = nullptr);
+    ~GraphicContainer() override;
 
     EditorFlowScene* scene() { return _scene; }
     QtNodes::FlowView*  view() { return _view; }
@@ -33,9 +35,10 @@ public:
 
     void nodeReorder();
 
-    void saveSvgFile(const QString path);
+    bool saveSvgFile(const QString& path);
 
     void zoomHomeView();
+    void restoreView(const QTransform& transform, const QRectF& rect);
 
     bool containsValidTree() const;
 
@@ -43,7 +46,7 @@ public:
 
     AbsBehaviorTree loadedTree() const;
 
-    void loadSceneFromTree(const AbsBehaviorTree &tree);
+    AbsBehaviorTree loadSceneFromTree(const AbsBehaviorTree &tree);
 
     void appendTreeToNode(QtNodes::Node& node, AbsBehaviorTree &subtree);
 
@@ -83,8 +86,10 @@ signals:
     void requestSubTreeCreate(AbsBehaviorTree tree, QString name);
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     EditorFlowScene* _scene;
-    QtNodes::FlowView*  _view;
+    QPointer<QtNodes::FlowView> _view;
+    bool _fit_on_show = true;
 
     void createMorphSubMenu(QtNodes::Node &node, QMenu *nodeMenu);
 

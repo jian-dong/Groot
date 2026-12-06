@@ -1,0 +1,24 @@
+# Roadmap
+
+## Baseline and dependency migration
+
+- [x] Build Groot 1 from `70973d0` against Qt 5.15.13 and its pinned v3 submodule.
+- [x] Run the original editor against the CrossDoor fixture and export SVG.
+- [x] Capture the original test crash, inspect the core in REA, and trace the call stack in GDB.
+- [x] Move the application to target-based CMake and C++17 with one linked BehaviorTree.CPP 4 runtime. Keep legacy FlatBuffers declarations for older logs.
+- [x] Verify the integrated application with Qt 5.15.13 and Qt 6.4.2.
+
+## BehaviorTree.CPP 4 and user workflows
+
+- [x] Verify XML import and export, legacy round trips, subtree remapping and execution order with the editor suite and a real BehaviorTree.CPP factory.
+- [x] Verify multi-file editing, search, XML preview, side-by-side inspection, undo and redo.
+- [x] Verify live discovery, status, Blackboards, recording, reconnection, and debugger state transitions with actual loopback publishers.
+- [x] Verify binary, legacy and SQLite replay, including filtering, variable speed, running time and per-status counts.
+
+## Distribution
+
+- [x] Verify installation and launch with both Qt versions and with the monitor disabled.
+- [x] Package the Linux x86-64 executable, desktop entry, original Workbench icon, documentation and dependency notices.
+- [x] Exercise editing and live monitoring with over 1,000 nodes, and replay with over 250,000 transitions.
+
+The [verification record](docs/verification.md) describes the tested workflows and environment. The [feature matrix](docs/feature-matrix.md) maps the implemented workflows to the public product capabilities.

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Behavior Tree Workbench
+Exec=bt-workbench %f
+Icon=bt-workbench
+Comment=Edit, monitor, and replay behavior trees
+Terminal=false
+Categories=Development;

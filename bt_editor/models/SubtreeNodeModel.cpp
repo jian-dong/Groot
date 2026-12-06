@@ -49,21 +49,13 @@ void SubtreeNodeModel::setInstanceName(const QString &name)
 
 QJsonObject SubtreeNodeModel::save() const
 {
-    QJsonObject modelJson;
-    modelJson["name"]  = registrationName();
-    modelJson["alias"] = instanceName();
+    auto modelJson = BehaviorTreeDataModel::save();
     modelJson["expanded"] = _expanded;
-
     return modelJson;
 }
 
 void SubtreeNodeModel::restore(const QJsonObject &modelJson)
 {
-    if( registrationName() != modelJson["name"].toString() )
-    {
-        throw std::runtime_error(" error restoring: different registration_name");
-    }
-    QString alias = modelJson["alias"].toString();
-    setInstanceName( alias );
-    setExpanded( modelJson["expanded"].toBool() );
+    BehaviorTreeDataModel::restore(modelJson);
+    setExpanded(modelJson["expanded"].toBool());
 }

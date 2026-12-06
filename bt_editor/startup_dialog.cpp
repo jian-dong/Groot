@@ -6,7 +6,7 @@
 #include <QShortcut>
 #include <QSvgRenderer>
 #include <QImage>
-#include <QSvgWidget>
+#include <QLabel>
 
 StartupDialog::StartupDialog(QWidget *parent) :
     QDialog(parent),
@@ -21,12 +21,14 @@ StartupDialog::StartupDialog(QWidget *parent) :
     QString mode  = settings.value("StartupDialog.Mode", "EDITOR").toString();
     _mode = getGraphicModeFromString( mode );
 
-    auto svg_widget = new QSvgWidget( tr(":/icons/svg/logo_splashscreen.svg") );
-    ui->frame->layout()->addWidget(svg_widget);
+    auto* label = new QLabel(tr("Behavior Tree Workbench"));
+    label->setAlignment(Qt::AlignCenter);
+    label->setStyleSheet("font-size: 24px; font-weight: bold; color: #b7e5cd;");
+    ui->frame->layout()->addWidget(label);
 
     updateCurrentMode();
 
-    QShortcut* close_shortcut = new QShortcut(QKeySequence(Qt::CTRL + Qt::Key_C), this);
+    QShortcut* close_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+C")), this);
     connect( close_shortcut, &QShortcut::activated, this, &QDialog::reject );
 
 #ifndef ZMQ_FOUND

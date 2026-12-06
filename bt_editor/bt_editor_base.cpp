@@ -1,5 +1,4 @@
 #include "bt_editor_base.h"
-#include <behaviortree_cpp_v3/decorators/subtree_node.h>
 #include <QDebug>
 
 void AbsBehaviorTree::clear()
@@ -160,7 +159,9 @@ bool NodeModel::operator ==(const NodeModel &other) const
         {
             return false;
         }
-        if( port_it.second.type_name  != other_it->second.type_name )
+        if (port_it.second.type_name != other_it->second.type_name ||
+            port_it.second.description != other_it->second.description ||
+            port_it.second.default_value != other_it->second.default_value)
         {
             return false;
         }
@@ -185,6 +186,32 @@ NodeModel &NodeModel::operator =(const BT::TreeNodeManifest &src)
 }
 
 
+const NodeModels& LegacyBuiltinNodeModels()
+{
+    static const NodeModels models = [] {
+        NodeModels result;
+        PortModel input;
+        input.direction = PortDirection::INPUT;
+        PortModel status = input;
+        status.type_name = "BT::NodeStatus";
+        for (const QString id : {QStringLiteral("BlackboardCheckBool"),
+                                 QStringLiteral("BlackboardCheckDouble"),
+                                 QStringLiteral("BlackboardCheckInt"),
+                                 QStringLiteral("BlackboardCheckString")})
+        {
+            result.emplace(id, NodeModel{NodeType::DECORATOR, id,
+                {{"value_A", input}, {"value_B", input}, {"return_on_mismatch", status}}});
+        }
+        PortModel repeat = input;
+        repeat.type_name = "bool";
+        repeat.default_value = "false";
+        result.emplace("ManualSelector", NodeModel{NodeType::CONTROL, "ManualSelector",
+                                                     {{"repeat_last_selection", repeat}}});
+        return result;
+    }();
+    return models;
+}
+
 const NodeModels &BuiltinNodeModels()
 {
     static NodeModels builtin_node_models =
@@ -192,9 +219,8 @@ const NodeModels &BuiltinNodeModels()
     {
         BT::BehaviorTreeFactory factory;
 
-        factory.registerNodeType<BT::SubtreeNode>("Root");
-
-        NodeModels out;
+        NodeModels out = LegacyBuiltinNodeModels();
+        out.emplace("Root", NodeModel{NodeType::SUBTREE, "Root", {}});
         for( const auto& it: factory.manifests())
         {
             const auto& model_name = it.first;
@@ -218,6 +244,6 @@ PortModel &PortModel::operator =(const BT::PortInfo &src)
     this->direction = src.direction();
     this->description = QString::fromStdString(src.description());
     this->type_name = QString::fromStdString(BT::demangle(src.type()));
-    this->default_value = QString::fromStdString( src.defaultValue());
+    this->default_value = QString::fromStdString( src.defaultValueString());
     return *this;
 }

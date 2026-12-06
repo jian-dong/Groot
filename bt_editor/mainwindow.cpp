@@ -12,7 +12,7 @@
 #include <QToolButton>
 #include <QWidgetAction>
 #include <QTreeWidgetItem>
-#include <QSvgWidget>
+#include <QLabel>
 #include <QShortcut>
 #include <QTabBar>
 #include <QXmlStreamWriter>
@@ -57,9 +57,13 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     _monitor_autoconnect(monitor_autoconnect)
 {
     ui->setupUi(this);
+    setupWorkspaceTools();
 
     QSettings settings;
-    restoreGeometry(settings.value("MainWindow/geometry").toByteArray());
+    if (!restoreGeometry(settings.value("MainWindow/geometry").toByteArray()))
+    {
+        resize(1240, 800);
+    }
     restoreState(settings.value("MainWindow/windowState").toByteArray());
 
     const QString layout = settings.value("MainWindow/layout").toString();
@@ -95,7 +99,6 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     {
         registerModel( model.first, model.second );
         _treenode_models.insert( { model.first, model.second } );
-        qDebug() << "adding model: " << model.first;
     }
     //------------------------------------------------------
 
@@ -116,7 +119,7 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     connect( _monitor_widget, &SidepanelMonitor::connectionUpdate,
             this, &MainWindow::onConnectionUpdate );
 
-    if ( monitor_autoconnect )
+    if (monitor_autoconnect && initial_mode == GraphicMode::MONITOR)
     {
         // If autoconnecting, increase the timeout to get the behavior tree to a
         // larger value. This only lasts for one "connect" before returning to
@@ -133,7 +136,7 @@ MainWindow::MainWindow(GraphicMode initial_mode,
 
     dynamic_cast<QVBoxLayout*>(ui->leftFrame->layout())->setStretch(1,1);
 
-    auto arrange_shortcut = new QShortcut(QKeySequence(Qt::CTRL + Qt::Key_A), this);
+    auto arrange_shortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_A), this);
 
     connect( arrange_shortcut, &QShortcut::activated,
             this,   &MainWindow::onAutoArrange  );
@@ -141,13 +144,11 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     ui->splitter->setStretchFactor(0, 1);
     ui->splitter->setStretchFactor(1, 4);
 
-    QShortcut* undo_shortcut = new QShortcut(QKeySequence(Qt::CTRL + Qt::Key_Z), this);
+    QShortcut* undo_shortcut = new QShortcut(QKeySequence::Undo, this);
     connect( undo_shortcut, &QShortcut::activated, this, &MainWindow::onUndoInvoked );
 
-    QShortcut* redo_shortcut = new QShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_Z), this);
+    QShortcut* redo_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Z")), this);
     connect( redo_shortcut, &QShortcut::activated, this, &MainWindow::onRedoInvoked );
-
-    QShortcut* save_shortcut = new QShortcut(QKeySequence(Qt::CTRL + Qt::Key_S), this);
 
     connect( _editor_widget, &SidepanelEditor::nodeModelEdited,
             this, &MainWindow::onTreeNodeEdited);
@@ -165,6 +166,7 @@ MainWindow::MainWindow(GraphicMode initial_mode,
              this, [this](QString ID)
     {
         this->createTab(ID);
+        scheduleWorkspaceUpdate();
     });
 
     connect(_editor_widget, &SidepanelEditor::setTabScope,
@@ -183,6 +185,11 @@ MainWindow::MainWindow(GraphicMode initial_mode,
                 ui->tabWidget->setTabText(index, new_ID);
                 _tab_info.insert( {new_ID, _tab_info.at(prev_ID)}  );
                 _tab_info.erase( prev_ID );
+                if (_project)
+                {
+                    _project->renameTree(prev_ID, new_ID);
+                }
+                scheduleWorkspaceUpdate();
                 break;
             }
         }
@@ -190,11 +197,16 @@ MainWindow::MainWindow(GraphicMode initial_mode,
 
     auto createSingleTabBehaviorTree = [this](const AbsBehaviorTree &tree, const QString &bt_name)
     {
-      onCreateAbsBehaviorTree(tree, bt_name, false);
+        if (_current_mode != GraphicMode::EDITOR)
+        {
+            onCreateAbsBehaviorTree(tree, bt_name, false);
+        }
     };
 
     connect( _replay_widget, &SidepanelReplay::loadBehaviorTree,
             this, createSingleTabBehaviorTree);
+    connect(_replay_widget, &SidepanelReplay::logAboutToLoad, this, &MainWindow::resetRuntimeTabs);
+    connect(_replay_widget, &SidepanelReplay::requestSubtree, this, &MainWindow::onSubtreeSelected);
 
     connect( _replay_widget, &SidepanelReplay::addNewModel,
             this, &MainWindow::onAddToModelRegistry);
@@ -202,10 +214,8 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     connect( ui->toolButtonSaveFile, &QToolButton::clicked,
             this, &MainWindow::on_actionSave_triggered );
 
-    connect( save_shortcut, &QShortcut::activated, this, &MainWindow::on_actionSave_triggered );
-
     connect( _replay_widget, &SidepanelReplay::changeNodeStyle,
-            this, &MainWindow::onChangeNodesStatus);
+            this, &MainWindow::onReplayNodeStates);
 
 #ifdef ZMQ_FOUND
 
@@ -217,9 +227,12 @@ MainWindow::MainWindow(GraphicMode initial_mode,
 
     connect( _monitor_widget, &SidepanelMonitor::loadBehaviorTree,
             this, createSingleTabBehaviorTree );
+    connect(_monitor_widget, &SidepanelMonitor::treeReset, this, &MainWindow::resetRuntimeTabs);
+    connect(_monitor_widget, &SidepanelMonitor::focusRuntimeNode, this, &MainWindow::focusRuntimeNode);
 #endif
 
     ui->tabWidget->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    ui->tabWidget->setMovable(true);
     connect( ui->tabWidget->tabBar(), &QTabBar::customContextMenuRequested,
             this, &MainWindow::onTabCustomContextMenuRequested);
 
@@ -232,6 +245,15 @@ MainWindow::MainWindow(GraphicMode initial_mode,
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+#ifdef ZMQ_FOUND
+    if (_monitor_widget->needsDisconnect())
+    {
+        _close_after_monitor_disconnect = true;
+        event->ignore();
+        _monitor_widget->clear();
+        return;
+    }
+#endif
     QSettings settings;
 
     settings.setValue("MainWindow/geometry", saveGeometry());
@@ -262,9 +284,8 @@ GraphicContainer* MainWindow::createTab(const QString &name)
 
     ti->scene()->setLayout( _current_layout );
 
-    ui->tabWidget->addTab( ti->view(), name );
-
     ti->scene()->createNodeAtPos( "Root", "Root", QPointF(-30,-30) );
+    ui->tabWidget->addTab( ti->view(), name );
     ti->zoomHomeView();
 
     //--------------------------------
@@ -295,179 +316,194 @@ MainWindow::~MainWindow()
     delete ui;
 }
 
-void MainWindow::loadFromXML(const QString& xml_text)
+bool MainWindow::loadFromXML(const QString& xml_text, QString* error)
 {
-    QDomDocument document;
-    try{
-        QString errorMsg;
-        int errorLine;
-        if( ! document.setContent(xml_text, &errorMsg, &errorLine ) )
+    auto fail = [&](const QString& message) {
+        if (error)
         {
-            throw std::runtime_error( tr("Error parsing XML (line %1): %2").arg(errorLine).arg(errorMsg).toStdString() );
+            *error = message;
         }
-        //---------------
-        std::vector<QString> registered_ID;
-        for (const auto& it: _treenode_models)
+        else
         {
-            registered_ID.push_back( it.first );
+            QMessageBox::warning(this, tr("Could not load Behavior Tree"), message);
         }
-        std::vector<QString> error_messages;
-        bool done = VerifyXML(document, registered_ID, error_messages );
-
-        if( !done )
-        {
-            QString merged_error;
-            for (const auto& err: error_messages)
-            {
-                merged_error += err + "\n";
-            }
-            throw std::runtime_error( merged_error.toStdString() );
-        }
-    }
-    catch( std::runtime_error& err)
+        return false;
+    };
+    if (error)
     {
-        QMessageBox messageBox;
-        messageBox.critical(this,"Error parsing the XML", err.what() );
-        messageBox.show();
-        return;
+        error->clear();
     }
 
-    //---------------
-    bool error = false;
-    QString err_message;
-    auto saved_state = _current_state;
-    auto prev_tree_model = _treenode_models;
+    QDomDocument document;
+    QString parse_error;
+    int error_line = 0;
+    if (!document.setContent(xml_text, &parse_error, &error_line))
+    {
+        return fail(tr("Line %1: %2").arg(error_line).arg(parse_error));
+    }
+    const auto root = document.documentElement();
+    if (root.tagName() != "root")
+    {
+        return fail(tr("Expected an XML document with a <root> element."));
+    }
 
-    try {
-        auto document_root = document.documentElement();
-
-        if( document_root.hasAttribute("main_tree_to_execute"))
+    const QString format = root.attribute("BTCPP_format");
+    if (!format.isEmpty() && format != "3" && format != "4")
+    {
+        return fail(tr("Unsupported BehaviorTree.CPP XML format: %1").arg(format));
+    }
+    QString main_tree = root.attribute("main_tree_to_execute");
+    const auto custom_models = ReadTreeNodesModel(root);
+    NodeModels models = _treenode_models;
+    for (const auto& [id, model] : custom_models)
+    {
+        if (BuiltinNodeModels().count(id) == 0)
         {
-            _main_tree = document_root.attribute("main_tree_to_execute");
+            models.insert_or_assign(id, model);
         }
+    }
 
-        auto custom_models = ReadTreeNodesModel( document_root );
-
-        for( const auto& model: custom_models)
+    std::vector<std::pair<QString, AbsBehaviorTree>> trees;
+    std::set<QString> tree_names;
+    try
+    {
+        if (format == "4")
         {
-            onAddToModelRegistry( model.second );
+            VerifyXml4(document, models);
         }
-
-        _editor_widget->updateTreeView();
-
-        onActionClearTriggered(false);
-
-        const QSignalBlocker blocker( currentTabInfo() );
-
-        for (auto bt_root = document_root.firstChildElement("BehaviorTree");
-             !bt_root.isNull();
-             bt_root = bt_root.nextSiblingElement("BehaviorTree"))
+        for (auto element = root.firstChildElement("BehaviorTree"); !element.isNull();
+             element = element.nextSiblingElement("BehaviorTree"))
         {
-            auto tree = BuildTreeFromXML( bt_root, _treenode_models );
-            QString tree_name("BehaviorTree");
-
-            if( bt_root.hasAttribute("ID") )
+            const auto name = element.attribute("ID", QStringLiteral("BehaviorTree"));
+            if (name.isEmpty() || !tree_names.insert(name).second)
             {
-                tree_name = bt_root.attribute("ID");
-                if( _main_tree.isEmpty() )  // valid when there is only one
-                {
-                    _main_tree = tree_name;
-                }
+                return fail(tr("Invalid or duplicate BehaviorTree ID: %1").arg(name));
             }
-            onCreateAbsBehaviorTree(tree, tree_name);
+            trees.emplace_back(name, BuildTreeFromXML(element, models));
+        }
+        if (trees.empty())
+        {
+            return fail(tr("The document does not contain a BehaviorTree."));
+        }
+        if (main_tree.isEmpty())
+        {
+            main_tree = trees.front().first;
+        }
+        if (tree_names.count(main_tree) == 0)
+        {
+            return fail(tr("The main tree '%1' does not exist.").arg(main_tree));
         }
 
-        if( !_main_tree.isEmpty() )
+    }
+    catch (const std::exception& exception)
+    {
+        return fail(QString::fromUtf8(exception.what()));
+    }
+
+    const auto previous_models = _treenode_models;
+    const auto previous_state = saveCurrentState();
+    const auto previous_undo = _undo_stack;
+    const auto previous_redo = _redo_stack;
+    try
+    {
+        const QSignalBlocker tabs_blocker(ui->tabWidget);
+        for (const auto& [id, model] : custom_models)
         {
-            for (int i=0; i< ui->tabWidget->count(); i++)
+            if (BuiltinNodeModels().count(id) == 0)
             {
-                if( ui->tabWidget->tabText( i ) == _main_tree)
-                {
-                    ui->tabWidget->tabBar()->moveTab(i, 0);
-                    ui->tabWidget->setCurrentIndex(0);
-                    ui->tabWidget->tabBar()->setTabIcon(0, QIcon(":/icons/svg/star.svg"));
-                    break;
-                }
+                onAddToModelRegistry(model);
             }
         }
-
-        if( currentTabInfo() == nullptr)
+        clearTabs();
+        _main_tree = main_tree;
+        _btcpp_format = format;
+        for (const auto& [name, tree] : trees)
         {
-            createTab("BehaviorTree");
-            _main_tree = "BehaviorTree";
+            auto* tab = createTab(name);
+            const QSignalBlocker blocker(tab);
+            tab->loadSceneFromTree(tree);
+            tab->zoomHomeView();
         }
-        else{
-            currentTabInfo()->nodeReorder();
+        for (int index = 0; index < ui->tabWidget->count(); ++index)
+        {
+            if (ui->tabWidget->tabText(index) == main_tree)
+            {
+                ui->tabWidget->tabBar()->moveTab(index, 0);
+                ui->tabWidget->setCurrentIndex(0);
+                ui->tabWidget->tabBar()->setTabIcon(0, QIcon(":/icons/svg/star.svg"));
+                break;
+            }
         }
         auto models_to_remove = GetModelsToRemove(this, _treenode_models, custom_models);
-
-        for( QString model_name: models_to_remove )
+        for (const auto& model : models_to_remove)
         {
-            onModelRemoveRequested(model_name);
+            onModelRemoveRequested(model);
         }
     }
-    catch (std::exception& err) {
-        error = true;
-        err_message = err.what();
-    }
-
-    if( error )
+    catch (const std::exception& exception)
     {
-        _treenode_models = prev_tree_model;
-        loadSavedStateFromJson( saved_state );
-        qDebug() << "R: Undo size: " << _undo_stack.size() << " Redo size: " << _redo_stack.size();
-        QMessageBox::warning(this, tr("Exception!"),
-                             tr("It was not possible to parse the file. Error:\n\n%1"). arg( err_message ),
-                             QMessageBox::Ok);
+        for (const auto& [id, model] : custom_models)
+        {
+            if (previous_models.count(id) == 0)
+            {
+                _model_registry->unregisterModel(id);
+            }
+        }
+        _treenode_models = previous_models;
+        for (const auto& [id, model] : previous_models)
+        {
+            if (BuiltinNodeModels().count(id) == 0)
+            {
+                onAddToModelRegistry(model);
+            }
+        }
+        _undo_stack = previous_undo;
+        _redo_stack = previous_redo;
+        loadSavedStateFromJson(previous_state);
+        _current_state = previous_state;
+        return fail(QString::fromUtf8(exception.what()));
     }
-    else{
-        onSceneChanged();
-        onPushUndo();
+    _project.reset();
+    setWindowFilePath({});
+    updateWorkspaceTools();
+    clearUndoStacks();
+    if (_current_mode == GraphicMode::EDITOR && _current_state != previous_state)
+    {
+        _undo_stack.push_back(previous_state);
     }
+    return true;
 }
 
 
 void MainWindow::on_actionLoad_triggered()
 {
-    QSettings settings;
-    QString directory_path  = settings.value("MainWindow.lastLoadDirectory",
-                                            QDir::homePath() ).toString();
-
-    QString fileName = QFileDialog::getOpenFileName(this,
-                                                    tr("Load BehaviorTree from file"), directory_path,
-                                                    tr("BehaviorTree files (*.xml)"));
-    if (!QFileInfo::exists(fileName)){
-        return;
+    const QSettings settings;
+    const auto directory = settings.value("MainWindow.lastLoadDirectory", QDir::homePath()).toString();
+    const auto path = QFileDialog::getOpenFileName(this, tr("Load BehaviorTree from file"), directory,
+                                                  tr("BehaviorTree files (*.xml *.btproj)"));
+    if (!path.isEmpty())
+    {
+        loadTreeFileAsync(path);
     }
-
-    QFile file(fileName);
-
-    if (!file.open(QIODevice::ReadOnly)){
-        return;
-    }
-
-    directory_path = QFileInfo(fileName).absolutePath();
-    settings.setValue("MainWindow.lastLoadDirectory", directory_path);
-    settings.sync();
-
-    QString xml_text;
-
-    QTextStream in(&file);
-    while (!in.atEnd()) {
-        xml_text += in.readLine();
-    }
-
-    loadFromXML(xml_text);
 }
 
 QString MainWindow::saveToXML() const
+{
+    return xmlDocumentToString(buildEditorDocument());
+}
+
+QDomDocument MainWindow::buildEditorDocument() const
 {
     QDomDocument doc;
 
     const char* COMMENT_SEPARATOR = " ////////// ";
 
     QDomElement root = doc.createElement( "root" );
-    doc.appendChild( root );
+    doc.appendChild(root);
+    if (!_btcpp_format.isEmpty())
+    {
+        root.setAttribute("BTCPP_format", _btcpp_format);
+    }
 
     if( _main_tree.isEmpty() == false)
     {
@@ -479,24 +515,19 @@ QString MainWindow::saveToXML() const
         auto& container = it.second;
         auto  scene = container->scene();
 
-        auto abs_tree = BuildTreeFromScene(container->scene());
-        auto abs_root = abs_tree.rootNode();
-        if( abs_root->children_index.size() == 1 &&
-            abs_root->model.registration_ID == "Root"  )
-        {
-            // move to the child of ROOT
-            abs_root = abs_tree.node( abs_root->children_index.front() );
-        }
-
-        QtNodes::Node* root_node = abs_root->graphic_node;
-
         root.appendChild( doc.createComment(COMMENT_SEPARATOR) );
         QDomElement root_element = doc.createElement("BehaviorTree");
 
         root_element.setAttribute("ID", it.first.toStdString().c_str());
         root.appendChild(root_element);
 
-        RecursivelyCreateXml(*scene, doc, root_element, root_node );
+        if (auto* root_node = findRoot(*scene))
+        {
+            for (const auto* child : getChildren(*scene, *root_node, true))
+            {
+                RecursivelyCreateXml(*scene, doc, root_element, child, _btcpp_format == "4");
+            }
+        }
     }
     root.appendChild( doc.createComment(COMMENT_SEPARATOR) );
 
@@ -532,7 +563,7 @@ QString MainWindow::saveToXML() const
     root.appendChild(root_models);
     root.appendChild( doc.createComment(COMMENT_SEPARATOR) );
 
-    return xmlDocumentToString(doc);
+    return doc;
 }
 
 QString MainWindow::xmlDocumentToString(const QDomDocument &document) const
@@ -635,56 +666,35 @@ void MainWindow::recursivelySaveNodeCanonically(QXmlStreamWriter &stream, const 
 
 void MainWindow::on_actionSave_triggered()
 {
-    for (auto& it: _tab_info)
+    if (_current_mode != GraphicMode::EDITOR)
     {
-        auto& container = it.second;
-        if( !container->containsValidTree() )
-        {
-            QMessageBox::warning(this, tr("Oops!"),
-                                 tr("Malformed behavior tree. File can not be saved"),
-                                 QMessageBox::Cancel);
-            return;
-        }
-    }
-
-    if( _tab_info.size() == 1 )
-    {
-        _main_tree = _tab_info.begin()->first;
-    }
-
-    QSettings settings;
-    QString directory_path  = settings.value("MainWindow.lastSaveDirectory",
-                                            QDir::currentPath() ).toString();
-
-    auto fileName = QFileDialog::getSaveFileName(this, "Save BehaviorTree to file",
-                                                 directory_path, "BehaviorTree files (*.xml)");
-    if (fileName.isEmpty()){
         return;
     }
-    if (!fileName.endsWith(".xml"))
+    if (_project)
     {
-        fileName += ".xml";
+        saveTreeProject();
     }
-
-    QString xml_text = saveToXML();
-
-    QFile file(fileName);
-    if (file.open(QIODevice::WriteOnly)) {
-        QTextStream stream(&file);
-        stream << xml_text;
+    else
+    {
+        saveTreeAs(false);
     }
-
-    directory_path = QFileInfo(fileName).absolutePath();
-    settings.setValue("MainWindow.lastSaveDirectory", directory_path);
 }
 
 void MainWindow::onAutoArrange()
 {
-    currentTabInfo()->nodeReorder();
+    if (auto* tab = currentTabInfo(); tab && _current_mode == GraphicMode::EDITOR)
+    {
+        tab->nodeReorder();
+    }
 }
 
 void MainWindow::onSaveSvg()
 {
+    auto* tab = currentTabInfo();
+    if (!tab)
+    {
+        return;
+    }
     QSettings settings;
     QString last_load_path  = settings.value("MainWindow.lastLoadDirectory",
                                             QDir::homePath() ).toString();
@@ -694,19 +704,29 @@ void MainWindow::onSaveSvg()
     QString fileName = QFileDialog::getSaveFileName(this,
                                                     tr("Save BehaviorTree to svg"), directory_path,
                                                     tr("SVG files (*.svg)"));
-    currentTabInfo()->saveSvgFile(fileName);
+    if (fileName.isEmpty())
+    {
+        return;
+    }
+    if (!tab->saveSvgFile(fileName))
+    {
+        QMessageBox::warning(this, tr("SVG export failed"), tr("Could not write %1.").arg(fileName));
+        return;
+    }
 
     directory_path = QFileInfo(fileName).absolutePath();
-    settings.setValue("SidepanelEditor.lastSaveSvgDirectory", directory_path);
+    settings.setValue("MainWindow.lastSaveSvgDirectory", directory_path);
 }
 
 void MainWindow::onSceneChanged()
 {
-    const bool valid_BT = currentTabInfo()->containsValidTree();
+    const auto* active = currentTabInfo();
+    const bool valid_BT = active && active->containsValidTree();
 
     ui->toolButtonLayout->setEnabled(valid_BT);
     ui->toolButtonReorder->setEnabled(valid_BT);
     ui->toolButtonSaveSvg->setEnabled(valid_BT);
+    ui->toolButtonCenterView->setEnabled(active);
 
     ui->actionSave->setEnabled(valid_BT);
     QPixmap pix;
@@ -723,7 +743,7 @@ void MainWindow::onSceneChanged()
     ui->labelSemaphore->setPixmap(pix);
     ui->labelSemaphore->setScaledContents(true);
 
-    lockEditing( _current_mode != GraphicMode::EDITOR );
+    scheduleWorkspaceUpdate();
 }
 
 
@@ -764,14 +784,6 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
     }
 }
 
-void MainWindow::showEvent(QShowEvent *event)
-{
-    if (!event->spontaneous()) {
-        currentTabInfo()->zoomHomeView();
-        ui->centralwidget->setFocus();
-    }
-}
-
 void MainWindow::resizeEvent(QResizeEvent *)
 {
     on_splitter_splitterMoved();
@@ -798,25 +810,42 @@ MainWindow::SavedState MainWindow::saveCurrentState()
     SavedState saved;
     int index = ui->tabWidget->currentIndex();
     saved.main_tree = _main_tree;
+    saved.btcpp_format = _btcpp_format;
+    saved.models = _treenode_models;
+    saved.project = _project;
     saved.current_tab_name = ui->tabWidget->tabText(index);
-    auto current_view = getTabByName( saved.current_tab_name )->view();
-    saved.view_transform = current_view->transform();
-    saved.view_area = current_view->sceneRect();
+    if (auto* active = getTabByName(saved.current_tab_name); active && active->view()->isVisible())
+    {
+        saved.view_transform = active->view()->transform();
+        saved.view_area = active->view()->sceneRect();
+    }
 
     for (auto& it: _tab_info)
     {
         saved.json_states[it.first] = it.second->scene()->saveToMemory();
+    }
+    for (int tab = 0; tab < ui->tabWidget->count(); ++tab)
+    {
+        saved.tab_order.append(ui->tabWidget->tabText(tab));
     }
     return saved;
 }
 
 void MainWindow::onPushUndo()
 {
+    if (_current_mode != GraphicMode::EDITOR)
+    {
+        return;
+    }
     SavedState saved = saveCurrentState();
 
-    if( _undo_stack.empty() || ( saved != _current_state &&  _undo_stack.back() != _current_state) )
+    if (saved != _current_state)
     {
         _undo_stack.push_back( std::move(_current_state) );
+        if (_undo_stack.size() > 100)
+        {
+            _undo_stack.pop_front();
+        }
         _redo_stack.clear();
     }
     _current_state = saved;
@@ -858,29 +887,46 @@ void MainWindow::onRedoInvoked()
 
 void MainWindow::loadSavedStateFromJson(SavedState saved_state)
 {
-    // TODO crash if the name of the container (tab) changed
-    for (auto& it: _tab_info)
-    {
-        it.second->clearScene();
-        it.second->deleteLater();
-    }
-    _tab_info.clear();
-    ui->tabWidget->clear();
+    const QSignalBlocker tabs_blocker(ui->tabWidget);
+    clearTabs();
 
     _main_tree = saved_state.main_tree;
-
-    for(const auto& it: saved_state.json_states)
+    _btcpp_format = saved_state.btcpp_format;
+    _project = saved_state.project;
+    setWindowFilePath(_project ? _project->entryPath() : QString());
+    if (_treenode_models != saved_state.models)
     {
-        QString tab_name = it.first;
-        _tab_info.insert( {tab_name, createTab(tab_name)} );
+        for (const auto& [id, model] : _treenode_models)
+        {
+            if (saved_state.models.count(id) == 0)
+            {
+                _model_registry->unregisterModel(id);
+            }
+        }
+        _treenode_models = saved_state.models;
+        for (const auto& [id, model] : _treenode_models)
+        {
+            if (BuiltinNodeModels().count(id) == 0)
+            {
+                onAddToModelRegistry(model);
+            }
+        }
+        _editor_widget->updateTreeView();
+    }
+
+    for (const auto& tab_name : saved_state.tab_order)
+    {
+        createTab(tab_name);
     }
     for(const auto& it: saved_state.json_states)
     {
         QString name = it.first;
         auto container = getTabByName(name);
         container->loadFromJson( it.second );
-        container->view()->setTransform( saved_state.view_transform );
-        container->view()->setSceneRect( saved_state.view_area );
+        if (name == saved_state.current_tab_name && !saved_state.view_area.isEmpty())
+        {
+            container->restoreView(saved_state.view_transform, saved_state.view_area);
+        }
     }
 
     for (int i=0; i< ui->tabWidget->count(); i++)
@@ -916,6 +962,13 @@ void MainWindow::onConnectionUpdate(bool connected)
             "QToolButton:pressed{ background-color: rgb(50, 150, 0) }"
             "QToolButton:disabled{color:gray; background-color: rgb(50, 50, 50) }");
         ui->toolButtonConnect->setText("Connect");
+#ifdef ZMQ_FOUND
+        if (_close_after_monitor_disconnect)
+        {
+            _close_after_monitor_disconnect = false;
+            QTimer::singleShot(0, this, &QWidget::close);
+        }
+#endif
     }
 }
 
@@ -956,7 +1009,7 @@ void MainWindow::onAddToModelRegistry(const NodeModel &model)
 
     _model_registry->registerModel( QString::fromStdString( toStr(model.type)), node_creator, ID);
 
-    _treenode_models.insert( {ID, model } );
+    _treenode_models.insert_or_assign(ID, model);
     _editor_widget->updateTreeView();
 }
 
@@ -1191,7 +1244,10 @@ void MainWindow::on_toolButtonSaveSvg_pressed()
 
 void MainWindow::on_toolButtonCenterView_pressed()
 {
-    currentTabInfo()->zoomHomeView();
+    if (auto* tab = currentTabInfo())
+    {
+        tab->zoomHomeView();
+    }
 }
 
 void MainWindow::clearUndoStacks()
@@ -1199,7 +1255,7 @@ void MainWindow::clearUndoStacks()
     _undo_stack.clear();
     _redo_stack.clear();
     onSceneChanged();
-    onPushUndo();
+    _current_state = _current_mode == GraphicMode::EDITOR ? saveCurrentState() : SavedState{};
 }
 
 void MainWindow::onCreateAbsBehaviorTree(const AbsBehaviorTree &tree,
@@ -1212,8 +1268,17 @@ void MainWindow::onCreateAbsBehaviorTree(const AbsBehaviorTree &tree,
         container = createTab(bt_name);
     }
     const QSignalBlocker blocker( container );
-    container->loadSceneFromTree( tree );
-    container->nodeReorder();
+    auto positioned = container->loadSceneFromTree(tree);
+    container->zoomHomeView();
+    if (_current_mode != GraphicMode::EDITOR)
+    {
+        for (auto& node : positioned.nodes())
+        {
+            node.status = NodeStatus::IDLE;
+        }
+        _runtime_trees.insert_or_assign(bt_name, std::move(positioned));
+        container->lockEditing(true);
+    }
 
     if( secondary_tabs ){
       for(const auto& node: tree.nodes())
@@ -1287,17 +1352,14 @@ void MainWindow::onTreeNodeEdited(QString prev_ID, QString new_ID)
 
 void MainWindow::onActionClearTriggered(bool create_new)
 {
-    for (auto& it: _tab_info)
-    {
-        it.second->clearScene();
-        it.second->deleteLater();
-    }
-    _tab_info.clear();
-
-    ui->tabWidget->clear();
+    clearTabs();
+    _project.reset();
+    setWindowFilePath({});
     if( create_new )
     {
         createTab("BehaviorTree");
+        _btcpp_format = QStringLiteral("4");
+        onTabSetMainTree(0);
     }
 
     _editor_widget->clear();
@@ -1306,6 +1368,7 @@ void MainWindow::onActionClearTriggered(bool create_new)
     _monitor_widget->clear();
 #endif
 
+    updateWorkspaceTools();
 }
 
 
@@ -1362,6 +1425,7 @@ void MainWindow::updateCurrentMode()
     ui->actionMonitor_mode->setEnabled( _current_mode != GraphicMode::MONITOR);
 #endif
     ui->actionReplay_mode->setEnabled( _current_mode != GraphicMode::REPLAY);
+    updateWorkspaceTools();
 }
 
 
@@ -1463,56 +1527,63 @@ void MainWindow::on_toolButtonLayout_clicked()
 
 void MainWindow::on_actionEditor_mode_triggered()
 {
-    _current_mode = GraphicMode::EDITOR;
-    updateCurrentMode();
-
-#ifdef ZMQ_FOUND
-    _monitor_widget->clear();
-#endif
-
-    _replay_widget->clear();
+    switchMode(GraphicMode::EDITOR);
 }
 
 void MainWindow::on_actionMonitor_mode_triggered()
 {
 #ifdef ZMQ_FOUND
-    QMessageBox::StandardButton res = QMessageBox::Ok;
-
-    if( currentTabInfo()->scene()->nodes().size() > 0)
-    {
-        res = QMessageBox::warning(this, tr("Carefull!"),
-                                   tr("If you switch to Monitor Mode, "
-                                      "the current BehaviorTree in the Scene will be deleted"),
-                                   QMessageBox::Cancel | QMessageBox::Ok, QMessageBox::Cancel);
-    }
-    if( res == QMessageBox::Ok)
-    {
-        currentTabInfo()->clearScene();
-        _monitor_widget->clear();
-        _current_mode = GraphicMode::MONITOR;
-        updateCurrentMode();
-    }
+    switchMode(GraphicMode::MONITOR);
 #endif
 }
 
 void MainWindow::on_actionReplay_mode_triggered()
 {
-    QMessageBox::StandardButton res = QMessageBox::Ok;
+    switchMode(GraphicMode::REPLAY);
+}
 
-    if( currentTabInfo()->scene()->nodes().size() > 0)
+void MainWindow::switchMode(GraphicMode mode)
+{
+    if (mode == _current_mode)
     {
-        res = QMessageBox::warning(this, tr("Carefull!"),
-                                   tr("If you switch to Log Replay Mode, "
-                                      "the current BehaviorTree in the Scene will be deleted"),
-                                   QMessageBox::Cancel | QMessageBox::Ok, QMessageBox::Cancel);
+        return;
     }
-    if( res == QMessageBox::Ok)
+    if (_current_mode == GraphicMode::EDITOR)
     {
-        onActionClearTriggered(true);
-        _replay_widget->clear();
-        _current_mode = GraphicMode::REPLAY;
-        updateCurrentMode();
+        _editor_workspace = EditorWorkspace{saveCurrentState(), std::move(_undo_stack),
+                                             std::move(_redo_stack)};
+        _project.reset();
     }
+
+    _current_mode = mode;
+#ifdef ZMQ_FOUND
+    _monitor_widget->clear();
+#endif
+    _replay_widget->clear();
+    clearTabs();
+    clearTreeModels();
+    setWindowFilePath({});
+    _main_tree.clear();
+
+    if (mode == GraphicMode::EDITOR && _editor_workspace)
+    {
+        auto workspace = std::move(*_editor_workspace);
+        _editor_workspace.reset();
+        loadSavedStateFromJson(workspace.state);
+        _current_state = std::move(workspace.state);
+        _undo_stack = std::move(workspace.undo);
+        _redo_stack = std::move(workspace.redo);
+    }
+    else if (mode == GraphicMode::EDITOR)
+    {
+        createTab("BehaviorTree");
+        _btcpp_format = QStringLiteral("4");
+        onTabSetMainTree(0);
+        clearUndoStacks();
+    }
+
+    updateCurrentMode();
+    onSceneChanged();
 }
 
 void MainWindow::on_tabWidget_currentChanged(int index)
@@ -1525,17 +1596,20 @@ void MainWindow::on_tabWidget_currentChanged(int index)
     auto tab = getTabByName(tab_name);
     if( tab )
     {
-        const QSignalBlocker blocker( tab );
-        tab->nodeReorder();
         _current_state.current_tab_name = ui->tabWidget->tabText( index );
-        refreshExpandedSubtrees();
-        tab->zoomHomeView();
+        if (_current_mode == GraphicMode::EDITOR)
+        {
+            refreshExpandedSubtrees();
+        }
+        onSceneChanged();
     }
 }
 
 bool MainWindow::SavedState::operator ==(const MainWindow::SavedState &other) const
 {
-    if( current_tab_name != other.current_tab_name ||
+    if( main_tree != other.main_tree || btcpp_format != other.btcpp_format ||
+        current_tab_name != other.current_tab_name || models != other.models ||
+        tab_order != other.tab_order || project != other.project ||
         json_states.size() != other.json_states.size())
     {
         return false;
@@ -1579,45 +1653,72 @@ void MainWindow::resetTreeStyle(AbsBehaviorTree &tree){
 }
 
 void MainWindow::onChangeNodesStatus(const QString& bt_name,
-                                     const std::vector<std::pair<int, NodeStatus> > &node_status)
+                                     const std::vector<std::pair<int, NodeStatus>>& node_status)
 {
-    auto tree = BuildTreeFromScene( getTabByName(bt_name)->scene() );
-
-    std::vector<NodeStatus> vec_last_status(tree.nodesCount());
-
-    // printf("---\n");
-
-    for (auto& it: node_status)
+    auto tree = _runtime_trees.find(bt_name);
+    if (tree == _runtime_trees.end())
     {
-        const int index = it.first;
-        const NodeStatus status = it.second;
-        auto& abs_node = tree.nodes().at(index);
-
-        // printf("%3d: %d, %s\n", index, (int)it.second, abs_node.instance_name.toStdString().c_str());
-
-        if(index == 1 && it.second == NodeStatus::RUNNING)
-            resetTreeStyle(tree);
-
-        auto gui_node = abs_node.graphic_node;
-        auto style = getStyleFromStatus( status, vec_last_status[index] );
-        gui_node->nodeDataModel()->setNodeStyle( style.first );
-        gui_node->nodeGraphicsObject().update();
-
-        vec_last_status[index] = status;
-
-        const auto& conn_in = gui_node->nodeState().connections(PortType::In, 0 );
-        if(conn_in.size() == 1)
+        return;
+    }
+    auto& nodes = tree->second.nodes();
+    for (const auto& [index, status] : node_status)
+    {
+        if (index < 0 || static_cast<size_t>(index) >= nodes.size())
         {
-            auto conn = conn_in.begin()->second;
-            conn->setStyle( style.second );
-            conn->connectionGraphicsObject().update();
+            continue;
         }
+        auto& node = nodes[index];
+        auto* graphic = node.graphic_node;
+        if (!graphic || node.status == status)
+        {
+            continue;
+        }
+        updateNodeStyle(*graphic, status, node.status);
+        node.status = status;
+    }
+}
+
+void MainWindow::onReplayNodeStates(const QString& name, const std::vector<Replay::NodeState>& states)
+{
+    auto tree = _runtime_trees.find(name);
+    if (tree == _runtime_trees.end())
+    {
+        return;
+    }
+    auto& nodes = tree->second.nodes();
+    for (const auto& state : states)
+    {
+        if (state.index >= 0 && static_cast<size_t>(state.index) < nodes.size())
+        {
+            if (auto* node = nodes[state.index].graphic_node)
+            {
+                updateNodeStyle(*node, state.current, state.previous);
+            }
+        }
+    }
+}
+
+void MainWindow::updateNodeStyle(QtNodes::Node& node, NodeStatus current, NodeStatus previous)
+{
+    const auto style = getStyleFromStatus(current, previous);
+    node.nodeDataModel()->setNodeStyle(style.first);
+    node.nodeGraphicsObject().update();
+    const auto input = node.nodeState().connections(PortType::In, 0);
+    if (input.size() == 1)
+    {
+        auto* connection = input.begin()->second;
+        connection->setStyle(style.second);
+        connection->connectionGraphicsObject().update();
     }
 }
 
 void MainWindow::onTabCustomContextMenuRequested(const QPoint &pos)
 {
     int tab_index = ui->tabWidget->tabBar()->tabAt( pos );
+    if (tab_index < 0 || _current_mode != GraphicMode::EDITOR)
+    {
+        return;
+    }
 
     QMenu menu(this);
     QAction* rename   = menu.addAction("Rename");
@@ -1634,6 +1735,12 @@ void MainWindow::onTabCustomContextMenuRequested(const QPoint &pos)
                 onTabSetMainTree(tab_index);
             } );
 
+    if (_project && _project->isMultiFile())
+    {
+        const auto tree = ui->tabWidget->tabText(tab_index);
+        auto* move = menu.addAction(tr("Move to File…"));
+        connect(move, &QAction::triggered, this, [this, tree] { chooseTreeFile(tree); });
+    }
     QPoint globalPos = ui->tabWidget->tabBar()->mapToGlobal(pos);
     menu.exec(globalPos);
 }
@@ -1641,6 +1748,10 @@ void MainWindow::onTabCustomContextMenuRequested(const QPoint &pos)
 void MainWindow::onTabRenameRequested(int tab_index, QString new_name)
 {
     QString old_name = this->ui->tabWidget->tabText(tab_index);
+    if (old_name.isEmpty())
+    {
+        return;
+    }
 
     if( new_name.isEmpty())
     {
@@ -1676,6 +1787,10 @@ void MainWindow::onTabRenameRequested(int tab_index, QString new_name)
     if( _main_tree == old_name )
     {
         _main_tree = new_name;
+    }
+    if (_project)
+    {
+        _project->renameTree(old_name, new_name);
     }
 
     // if a subtree SUBTREE already
@@ -1742,8 +1857,10 @@ void MainWindow::on_actionAbout_triggered()
     QDialog* dialog = new QDialog(this);
     ui->setupUi(dialog);
 
-    auto svg_widget = new QSvgWidget( tr(":/icons/svg/logo_splashscreen.svg") );
-    ui->frame->layout()->addWidget(svg_widget);
+    auto* label = new QLabel(tr("Behavior Tree Workbench"));
+    label->setAlignment(Qt::AlignCenter);
+    label->setStyleSheet("font-size: 24px; font-weight: bold; color: #b7e5cd;");
+    ui->frame->layout()->addWidget(label);
     dialog->setWindowFlags( Qt::SplashScreen );
     dialog->setAttribute(Qt::WA_DeleteOnClose);
 

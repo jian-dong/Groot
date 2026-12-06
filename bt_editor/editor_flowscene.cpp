@@ -8,6 +8,7 @@
 #include <QApplication>
 #include "models/BehaviorTreeNodeModel.hpp"
 #include <QGraphicsView>
+#include <QGraphicsProxyWidget>
 
 #include <nodes/Node>
 
@@ -58,28 +59,20 @@ void EditorFlowScene::dragMoveEvent(QGraphicsSceneDragDropEvent* event)
 
 void EditorFlowScene::keyPressEvent(QKeyEvent *event)
 {
-
-    for( const auto& it: nodes())
+    const bool copy = event->matches(QKeySequence::Copy);
+    const bool paste = event->matches(QKeySequence::Paste);
+    auto* proxy = dynamic_cast<QGraphicsProxyWidget*>(focusItem());
+    if (_editor_locked || (!copy && !paste) ||
+        (proxy && proxy->widget() && qobject_cast<QLineEdit*>(proxy->widget()->focusWidget())))
     {
-        const auto& node = it.second;
-        auto line_edits = node->nodeDataModel()->embeddedWidget()->findChildren<QLineEdit*>();
-        for(auto line_edit: line_edits )
-        {
-            if( line_edit->hasFocus() )
-            {
-                // Do not swallow the keyPressEvent, you are editing a QLineEdit
-                QGraphicsScene::keyPressEvent(event);
-                return;
-            }
-        }
+        QGraphicsScene::keyPressEvent(event);
+        return;
     }
 
     const QString& registration_ID = _clipboard_node.model.registration_ID;
 
     auto selected_items = selectedItems();
-    if( selected_items.size() == 1 &&
-        event->key() == Qt::Key_C &&
-        event->modifiers() == Qt::ControlModifier)
+    if (copy && selected_items.size() == 1)
     {
         auto node_item = dynamic_cast<QtNodes::NodeGraphicsObject*>( selected_items.front() );
         if( !node_item ) return;
@@ -90,19 +83,21 @@ void EditorFlowScene::keyPressEvent(QKeyEvent *event)
 
         _clipboard_node.model = node_model->model();
         _clipboard_node.instance_name  = node_model->instanceName();
+        _clipboard_node.ports_mapping = node_model->getCurrentPortMapping(true);
     }
-    else if( event->key() == Qt::Key_V &&
-             event->modifiers() == Qt::ControlModifier &&
-             registry().isRegistered( registration_ID  ) )
+    else if (paste && registry().isRegistered(registration_ID) && !views().isEmpty())
     {
         auto views_ = views();
         QGraphicsView* view = views_.front();
         auto mouse_pos = view->viewport()->mapFromGlobal( QCursor::pos() );
         auto scene_pos = view->mapToScene( mouse_pos );
 
-        createNodeAtPos( registration_ID,
-                        _clipboard_node.instance_name,
-                        scene_pos );
+        auto& node = createNodeAtPos(registration_ID, _clipboard_node.instance_name, scene_pos);
+        auto* model = static_cast<BehaviorTreeDataModel*>(node.nodeDataModel());
+        for (const auto& [port, value] : _clipboard_node.ports_mapping)
+        {
+            model->setPortMapping(port, value);
+        }
     }
     else{
         QGraphicsScene::keyPressEvent(event);

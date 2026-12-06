@@ -53,7 +53,7 @@ BehaviorTreeDataModel::BehaviorTreeDataModel(const NodeModel &model):
     _main_layout->addLayout( capt_layout );
     _main_layout->addWidget( _line_edit_name );
 
-    _main_layout->setMargin(0);
+    _main_layout->setContentsMargins(0, 0, 0, 0);
     _main_layout->setSpacing(2);
 
     //----------------------------
@@ -150,6 +150,9 @@ BehaviorTreeDataModel::BehaviorTreeDataModel(const NodeModel &model):
 
             if(auto lineedit = dynamic_cast<QLineEdit*>( form_field ) )
             {
+                connect(lineedit, &QLineEdit::textChanged, this, [this, key = port_it.first]() {
+                    _explicit_ports.insert(key);
+                });
                 connect( lineedit, &QLineEdit::editingFinished, this, paramUpdated );
                 connect( lineedit, &QLineEdit::editingFinished,
                          this, &BehaviorTreeDataModel::updateNodeSize);
@@ -372,13 +375,17 @@ const QString &BehaviorTreeDataModel::instanceName() const
     return _instance_name;
 }
 
-PortsMapping BehaviorTreeDataModel::getCurrentPortMapping() const
+PortsMapping BehaviorTreeDataModel::getCurrentPortMapping(bool explicit_only) const
 {
-    PortsMapping out;
+    PortsMapping out = _extra_port_mapping;
 
     for(const auto& it: _ports_widgets)
     {
         const auto& label = it.first;
+        if (explicit_only && _explicit_ports.count(label) == 0)
+        {
+            continue;
+        }
         const auto& value = it.second;
 
         if(auto linedit = dynamic_cast<QLineEdit*>( value ) )
@@ -399,15 +406,12 @@ QJsonObject BehaviorTreeDataModel::save() const
     modelJson["name"]  = registrationName();
     modelJson["alias"] = instanceName();
 
-    for (const auto& it: _ports_widgets)
+    QJsonObject ports;
+    for (const auto& [key, value] : getCurrentPortMapping(true))
     {
-        if( auto linedit = dynamic_cast<QLineEdit*>(it.second)){
-            modelJson[it.first] = linedit->text();
-        }
-        else if( auto combo = dynamic_cast<QComboBox*>(it.second)){
-            modelJson[it.first] = combo->currentText();
-        }
+        ports[key] = value;
     }
+    modelJson["ports"] = ports;
 
     return modelJson;
 }
@@ -421,14 +425,13 @@ void BehaviorTreeDataModel::restore(const QJsonObject &modelJson)
     QString alias = modelJson["alias"].toString();
     setInstanceName( alias );
 
-    for(auto it = modelJson.begin(); it != modelJson.end(); it++ )
+    _explicit_ports.clear();
+    _extra_port_mapping.clear();
+    auto ports = modelJson["ports"].toObject();
+    for (auto it = ports.constBegin(); it != ports.constEnd(); ++it)
     {
-        if( it.key() != "alias" && it.key() != "name")
-        {
-            setPortMapping( it.key(), it.value().toString() );
-        }
+        setPortMapping(it.key(), it.value().toString());
     }
-
 }
 
 void BehaviorTreeDataModel::lock(bool locked)
@@ -452,6 +455,7 @@ void BehaviorTreeDataModel::lock(bool locked)
 
 void BehaviorTreeDataModel::setPortMapping(const QString &port_name, const QString &value)
 {
+    _explicit_ports.insert(port_name);
     auto it = _ports_widgets.find(port_name);
     if( it != _ports_widgets.end() )
     {
@@ -471,7 +475,7 @@ void BehaviorTreeDataModel::setPortMapping(const QString &port_name, const QStri
         }
     }
     else{
-        qDebug() << "error, label "<< port_name << " not found in the model";
+        _extra_port_mapping[port_name] = value;
     }
 }
 

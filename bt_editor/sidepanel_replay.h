@@ -1,12 +1,15 @@
 #ifndef SIDEPANEL_REPLAY_H
 #define SIDEPANEL_REPLAY_H
 
-#include <chrono>
+#include <QElapsedTimer>
 #include <QFrame>
-#include <QTableWidgetItem>
-#include <QStandardItemModel>
-#include "bt_editor_base.h"
+#include <optional>
 
+#include "replay_log.h"
+
+class QTimer;
+class ReplayTransitionFilter;
+class ReplayTransitionModel;
 
 namespace Ui {
 class SidepanelReplay;
@@ -17,80 +20,55 @@ class SidepanelReplay : public QFrame
     Q_OBJECT
 
 public:
-    explicit SidepanelReplay(QWidget *parent = 0);
+    explicit SidepanelReplay(QWidget* parent = nullptr);
     ~SidepanelReplay() override;
 
     void clear();
-
-    void loadLog(const QByteArray& content);
-
-    size_t transitionsCount() const { return _transitions.size(); }
+    bool loadLog(const QByteArray& content, QString* error = nullptr);
+    bool openLogFile(const QString& path, QString* error = nullptr);
+    size_t transitionsCount() const { return _log.transitions.size(); }
 
 public slots:
-
     void on_LoadLog();
 
 private slots:
-
     void on_pushButtonPlay_toggled(bool checked);
-
-    void on_spinBox_valueChanged(int arg1);
-
+    void on_spinBox_valueChanged(int value);
     void on_timeSlider_valueChanged(int value);
-
-    void on_tableView_clicked(const QModelIndex &index);
-
-    void onTimerUpdate();
-
     void onPlayUpdate();
 
-    void on_lineEditFilter_textChanged(const QString &filter_text);
-
 signals:
-    void loadBehaviorTree(const AbsBehaviorTree& tree, const QString& name );
-
+    void logAboutToLoad();
+    void loadBehaviorTree(const AbsBehaviorTree& tree, const QString& name);
+    // Both statuses come from the log so rendering is independent of seek direction.
     void changeNodeStyle(const QString& bt_name,
-                         const std::vector<std::pair<int, NodeStatus>>& node_status);
-
-    void addNewModel(const NodeModel &new_model);
+                         const std::vector<Replay::NodeState>& node_status);
+    void addNewModel(const NodeModel& new_model);
+    void requestSubtree(const QString& tree);
 
 private:
+    void loadLogFileAsync(const QString& path, std::optional<qint64> session);
+    void displayLog(Replay::Log log);
+    void resetTimeline();
+    void updateFilter();
+    void seek(int row, bool focusSubtree = false);
+    void highlightCurrentRow(bool scroll);
+    void updateGraph(int row);
+    void onSpeedChanged();
+    double playbackPosition() const;
+    void showProfile();
 
-    bool eventFilter(QObject *object, QEvent *event) override;
-
-    void loadFromFlatbuffers(const std::vector<int8_t>& serialized_description);
-
-    void onRowChanged(int value);
-
-    Ui::SidepanelReplay *ui;
-
-    struct Transition{
-        int16_t index;
-        double timestamp;
-        NodeStatus prev_status;
-        NodeStatus status;
-        bool is_tree_restart;
-        int nearest_restart_transition_index;
-    };
-    std::vector<Transition> _transitions;
-    std::vector< std::pair<double,int>> _timepoint;
-
-    int _prev_row;
-    int _next_row;
-
-    void updatedSpinAndSlider(int row);
-
-    QStandardItemModel* _table_model;
-
-    QTimer *_layout_update_timer;
-
-    QTimer *_play_timer;
-
-    AbsBehaviorTree _loaded_tree;
-
-    void updateTableModel(const AbsBehaviorTree &tree);
-
-    QWidget *_parent;
+    Ui::SidepanelReplay* ui;
+    Replay::Log _log;
+    ReplayTransitionModel* _tableModel;
+    ReplayTransitionFilter* _filter;
+    QTimer* _playTimer;
+    QElapsedTimer _playClock;
+    double _playStartUsec = 0.0;
+    double _playRate = 1.0;
+    int _currentRow = -1;
+    quint64 _fileLoadRevision = 0;
+    bool _fileLoadInProgress = false;
 };
 
 #endif // SIDEPANEL_REPLAY_H

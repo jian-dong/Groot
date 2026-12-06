@@ -1,29 +1,17 @@
-CMAKE_MINIMUM_REQUIRED(VERSION 3.1)
+find_package(${GROOT_QT} REQUIRED COMPONENTS Test)
 
-PROJECT(GrootTest LANGUAGES CXX)
+foreach(test_name IN ITEMS editor_test replay_test btcpp4_test workspace_test)
+    add_executable(${test_name}
+        ${test_name}.cpp groot_test_base.cpp
+        ${GROOT_APP_RESOURCES} ../test_data/test_files.qrc)
+    target_link_libraries(${test_name} PRIVATE ${GROOT_QT}::Test behavior_tree_editor)
+    add_test(NAME ${test_name} COMMAND ${test_name})
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
+endforeach()
 
-find_package(Qt5Test REQUIRED)
-find_package(Qt5Gui REQUIRED)
-
-SET(CMAKE_AUTOMOC ON)
-SET(CMAKE_AUTORCC ON)
-SET(CMAKE_INCLUDE_CURRENT_DIR ON)
-SET(CMAKE_CXX_STANDARD 11)
-SET(CMAKE_CXX_STANDARD_REQUIRED ON)
-ENABLE_TESTING()
-
-function(CompileTest name)
-    add_executable(${name} ${name}.cpp groot_test_base.cpp ${RESOURCE_FILES} )
-    target_link_libraries(${name} PRIVATE Qt5::Gui Qt5::Test behavior_tree_editor)
-    add_test(NAME ${name} COMMAND ${name})
-endfunction()
-
-set(RESOURCE_FILES
-    ../QtNodeEditor/resources/resources.qrc
-    ../bt_editor/resources/icons.qrc
-    ../bt_editor/resources/style.qrc
-    ../test_data/test_files.qrc
-    )
-
-CompileTest( editor_test )
-CompileTest( replay_test )
+if(GROOT_ENABLE_MONITOR)
+    add_executable(monitor_test monitor_test.cpp ${GROOT_APP_RESOURCES})
+    target_link_libraries(monitor_test PRIVATE ${GROOT_QT}::Test behavior_tree_editor)
+    add_test(NAME monitor_test COMMAND monitor_test)
+    set_tests_properties(monitor_test PROPERTIES TIMEOUT 60)
+endif()

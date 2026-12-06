@@ -1,6 +1,8 @@
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QApplication>
 #include <QDialog>
+#include <QIcon>
 #include <nodes/NodeStyle>
 #include <nodes/FlowViewStyle>
 #include <nodes/ConnectionStyle>
@@ -20,16 +22,18 @@ int
 main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    app.setApplicationName("Groot");
-    app.setWindowIcon(QPixmap(":/icons/BT.png"));
-    app.setOrganizationName("EurecatRobotics");
-    app.setOrganizationDomain("eurecat.org");
+    app.setApplicationName("Behavior Tree Workbench");
+    app.setApplicationVersion(WORKBENCH_VERSION);
+    app.setDesktopFileName("bt-workbench");
+    app.setWindowIcon(QIcon(":/icons/svg/workbench.svg"));
+    app.setOrganizationName("Behavior Tree Workbench");
 
     qRegisterMetaType<AbsBehaviorTree>();
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("Groot. The fancy BehaviorTree Editor");
+    parser.setApplicationDescription("Edit, monitor, debug, and replay behavior trees");
     parser.addHelpOption();
+    parser.addVersionOption();
 
     QCommandLineOption test_option(QStringList() << "t" << "test",
                                    "Load dummy data");
@@ -45,7 +49,7 @@ main(int argc, char *argv[])
                                       "address");
     parser.addOption(address_option);
     QCommandLineOption pub_port_option(QStringList() << "publisher_port",
-                                       "Publisher port number (defaults to 1666)",
+                                       "Select the legacy v3 protocol with this publisher port",
                                        "publisher_port");
     parser.addOption(pub_port_option);
     QCommandLineOption srv_port_option(QStringList() << "server_port",
@@ -56,10 +60,11 @@ main(int argc, char *argv[])
                                           "Autoconnect to monitor");
     parser.addOption(autoconnect_option);
 
-    QCommandLineOption file_option(QStringList() << "file",
-                                   "Load a file (only in editor mode)",
-                                   "tree.xml");
+    QCommandLineOption file_option(QStringList() << "f" << "file",
+                                   "Open a BehaviorTree XML, project, or execution log",
+                                   "path");
     parser.addOption(file_option);
+    parser.addPositionalArgument("path", "Open a BehaviorTree XML, project, or execution log", "[path]");
 
     QCommandLineOption output_svg_option(QStringList() << "output-svg",
                                          "Save the input file to an svg",
@@ -67,6 +72,13 @@ main(int argc, char *argv[])
     parser.addOption(output_svg_option);
 
     parser.process( app );
+    const auto paths = parser.positionalArguments();
+    if (paths.size() > 1 || (paths.size() == 1 && parser.isSet(file_option)))
+    {
+        std::cerr << "Provide one input file." << std::endl;
+        return 1;
+    }
+    const auto path = parser.isSet(file_option) ? parser.value(file_option) : paths.value(0);
 
     QFile styleFile( ":/stylesheet.qss" );
     styleFile.open( QFile::ReadOnly );
@@ -76,9 +88,15 @@ main(int argc, char *argv[])
     if( parser.isSet(test_option) )
     {
         MainWindow win( GraphicMode::EDITOR );
-        win.setWindowTitle("Groot");
+        QFile sample(":/crossdoor_with_subtree.xml");
+        QString error;
+        if (!sample.open(QIODevice::ReadOnly) ||
+            !win.loadFromXML(QString::fromUtf8(sample.readAll()), &error))
+        {
+            std::cerr << (error.isEmpty() ? sample.errorString() : error).toStdString() << std::endl;
+            return 1;
+        }
         win.show();
-        win.loadFromXML( ":/crossdoor_with_subtree.xml" );
         return app.exec();
     }
     else{
@@ -105,6 +123,18 @@ main(int argc, char *argv[])
                 return 1;
             }
         }
+        else if (!path.isEmpty())
+        {
+            const auto extension = QFileInfo(path).suffix().toLower();
+            if (QStringList{"btlog", "fbl", "btdb", "db3", "sqlite", "sqlite3"}.contains(extension))
+            {
+                mode = GraphicMode::REPLAY;
+            }
+        }
+        else if (parser.isSet(autoconnect_option))
+        {
+            mode = GraphicMode::MONITOR;
+        }
         else{
             StartupDialog dialog;
             dialog.setWindowFlags( Qt::FramelessWindowHint );
@@ -113,6 +143,19 @@ main(int argc, char *argv[])
                 return 0;
             }
             mode = dialog.getGraphicMode();
+        }
+
+#ifndef ZMQ_FOUND
+        if (mode == GraphicMode::MONITOR)
+        {
+            std::cerr << "This build does not include live monitoring." << std::endl;
+            return 1;
+        }
+#endif
+        if (parser.isSet(output_svg_option) && (path.isEmpty() || mode != GraphicMode::EDITOR))
+        {
+            std::cerr << "--output-svg requires a BehaviorTree XML or project." << std::endl;
+            return 1;
         }
 
         // Get the monitor options.
@@ -125,48 +168,32 @@ main(int argc, char *argv[])
         MainWindow win( mode, monitor_address, monitor_pub_port,
                         monitor_srv_port, monitor_autoconnect );
 
-        if( parser.isSet(file_option) )
+        if (!path.isEmpty())
         {
-            if ( mode != GraphicMode::EDITOR )
+            QString error;
+            const bool opened = mode == GraphicMode::EDITOR ? win.loadTreeFile(path, &error) :
+                                mode == GraphicMode::REPLAY ? win.loadReplayFile(path, &error) : false;
+            if (mode == GraphicMode::MONITOR)
             {
-                std::cout << "--file can only be passed in editor mode" << std::endl;
+                error = "Connect to an executor to open a tree in monitor mode.";
+            }
+            if (!opened && !error.isEmpty())
+            {
+                std::cerr << error.toStdString() << std::endl;
                 return 1;
             }
-
-            QString fileName = parser.value(file_option);
-            std::cout << "Loading file: " << fileName.toStdString() << std::endl;
-
-            // Open file
-            QFile file(fileName);
-            if (!file.open(QIODevice::ReadOnly))
-            {
-                std::cout << "Cannot open file" << std::endl;
-                return 1;
-            }
-
-            // Read file to xml
-            QString xml_text;
-            QTextStream in(&file);
-            while (!in.atEnd()) {
-                xml_text += in.readLine();
-            }
-
-            // Show xml
-            win.loadFromXML( xml_text );
         }
 
 
         if( parser.isSet(output_svg_option) )
         {
-            if ( !parser.isSet(file_option))
-            {
-                std::cout << "--output-svg needs the --file" << std::endl;
-                return 1;
-            }
             QString svgFile = parser.value(output_svg_option);
 
-            std::cout << "Writing to: " << svgFile.toStdString() << std::endl;
-            win.currentTabInfo()->saveSvgFile(svgFile);
+            if (!win.currentTabInfo() || !win.currentTabInfo()->saveSvgFile(svgFile))
+            {
+                std::cerr << "Could not write " << svgFile.toStdString() << std::endl;
+                return 1;
+            }
             return 0;
         }
 

@@ -11,7 +11,10 @@
 #include <QMessageBox>
 #include <QApplication>
 #include <QInputDialog>
+#include <QSaveFile>
 #include <QSvgGenerator>
+#include <QTimer>
+#include <unordered_set>
 
 using namespace QtNodes;
 
@@ -21,8 +24,9 @@ GraphicContainer::GraphicContainer(std::shared_ptr<DataModelRegistry> model_regi
     _model_registry( std::move(model_registry) ),
     _signal_was_blocked(true)
 {
-    _scene = new EditorFlowScene( _model_registry, parent );
+    _scene = new EditorFlowScene( _model_registry, this );
     _view  = new QtNodes::FlowView( _scene, parent );
+    _view->installEventFilter(this);
 
     connect( _scene, &QtNodes::FlowScene::nodeDoubleClicked,
              this, &GraphicContainer::onNodeDoubleClicked);
@@ -70,8 +74,16 @@ GraphicContainer::GraphicContainer(std::shared_ptr<DataModelRegistry> model_regi
 
 }
 
+GraphicContainer::~GraphicContainer()
+{
+    delete _view.data();
+}
+
 void GraphicContainer::lockEditing(bool locked)
 {
+    _scene->lock(locked);
+    _view->setContextMenuPolicy(locked ? Qt::PreventContextMenu : Qt::DefaultContextMenu);
+    _view->deleteSelectionAction()->setEnabled(!locked);
     std::vector<QtNodes::Node*> subtrees_expanded;
     for (auto& nodes_it: _scene->nodes() )
     {
@@ -93,6 +105,7 @@ void GraphicContainer::lockEditing(bool locked)
 
         if( auto subtree = dynamic_cast<SubtreeNodeModel*>( node->nodeDataModel() ) )
         {
+            subtree->expandButton()->setEnabled(!locked);
             if( subtree->expanded()) subtrees_expanded.push_back(node);
         }
 
@@ -163,21 +176,40 @@ void GraphicContainer::nodeReorder()
     emit undoableChange();
 }
 
-void GraphicContainer::saveSvgFile(const QString path)
+bool GraphicContainer::saveSvgFile(const QString& path)
 {
+    QSaveFile file(path);
+    const QRectF rect = _scene->itemsBoundingRect();
+    if (rect.isEmpty() || !file.open(QIODevice::WriteOnly))
+    {
+        return false;
+    }
     QSvgGenerator generator;
-    QRectF rect = _scene->itemsBoundingRect();
-    generator.setFileName(path);
-    generator.setSize(QSize(rect.width(), rect.height()));
+    generator.setOutputDevice(&file);
+    generator.setSize(rect.size().toSize());
     generator.setViewBox(rect);
     QPainter painter;
-    painter.begin(&generator);
+    if (!painter.begin(&generator))
+    {
+        return false;
+    }
     _scene->render(&painter, rect, rect);
+    return painter.end() && file.commit();
 }
 
 void GraphicContainer::zoomHomeView()
 {
+    if (!_view->isVisible())
+    {
+        _fit_on_show = true;
+        return;
+    }
     QRectF rect = _scene->itemsBoundingRect();
+    if (rect.isEmpty())
+    {
+        return;
+    }
+    _fit_on_show = false;
     rect.setBottom( rect.top() + rect.height()* 1.2 );
 
     const int min_height = 300;
@@ -189,52 +221,54 @@ void GraphicContainer::zoomHomeView()
     _view->setSceneRect (rect);
     _view->fitInView(rect, Qt::KeepAspectRatio);
     _view->scale(0.9, 0.9);
+    _view->centerOn(rect.center());
+}
+
+void GraphicContainer::restoreView(const QTransform& transform, const QRectF& rect)
+{
+    _fit_on_show = false;
+    _view->setTransform(transform);
+    _view->setSceneRect(rect);
+}
+
+bool GraphicContainer::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == _view && event->type() == QEvent::Show && _fit_on_show)
+    {
+        QTimer::singleShot(0, this, [this] {
+            if (_fit_on_show && _view)
+            {
+                zoomHomeView();
+            }
+        });
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 bool GraphicContainer::containsValidTree() const
 {
-    if( _scene->nodes().empty())
+    const auto* root = findRoot(*_scene);
+    if (!root || root->nodeDataModel()->name() != "Root")
     {
         return false;
     }
 
-    auto connections =  _scene->connections();
-
-    std::set<const QtNodes::Node*> nodes_with_input;
-    std::set<const QtNodes::Node*> nodes_with_output;
-
-    for (const auto& it: _scene->connections())
+    std::vector<const Node*> pending{root};
+    std::unordered_set<const Node*> visited;
+    while (!pending.empty())
     {
-        const QtNodes::Connection* connection = it.second.get();
-        auto node = connection->getNode( QtNodes::PortType::In);
-        if( node ){
-            nodes_with_input.insert( node );
-        }
-        node = connection->getNode( QtNodes::PortType::Out);
-        if( node ){
-            nodes_with_output.insert( node );
-        }
-    }
-
-    for (const auto& it: _scene->nodes())
-    {
-        const QtNodes::Node* node = it.second.get();
-        if( node->nodeDataModel()->nPorts(QtNodes::PortType::In) == 1 )
+        const auto* node = pending.back();
+        pending.pop_back();
+        const auto children = getChildren(*_scene, *node, false);
+        if (!visited.insert(node).second ||
+            (node == root && children.size() != 1) ||
+            (node->nodeDataModel()->nPorts(PortType::Out) > 0 && children.empty()))
         {
-            if( nodes_with_input.find(node) == nodes_with_input.end() )
-            {
-                return false;
-            }
+            return false;
         }
-        if( node->nodeDataModel()->nPorts(QtNodes::PortType::Out) == 1 )
-        {
-            if( nodes_with_output.find(node) == nodes_with_output.end() )
-            {
-                return false;
-            }
-        }
+        pending.insert(pending.end(), children.begin(), children.end());
     }
-    return true;
+    return visited.size() == _scene->nodes().size();
 }
 
 void GraphicContainer::clearScene()
@@ -670,29 +704,39 @@ void GraphicContainer::recursiveLoadStep(QPointF& cursor,
 }
 
 
-void GraphicContainer::loadSceneFromTree(const AbsBehaviorTree &tree)
+AbsBehaviorTree GraphicContainer::loadSceneFromTree(const AbsBehaviorTree &tree)
 {
     AbsBehaviorTree abs_tree = tree;
     _scene->clearScene();
 
     auto& first_qt_node = _scene->createNodeAtPos( "Root", "Root", QPointF(0,0) );
 
-    QPointF cursor( - first_qt_node.nodeGeometry().width()*0.5,
-                    - first_qt_node.nodeGeometry().height()*0.5);
+    QPointF cursor(first_qt_node.nodeGeometry().width() / -2.0,
+                   first_qt_node.nodeGeometry().height() / -2.0);
 
     _scene->setNodePosition( first_qt_node, cursor );
 
     auto root_node = abs_tree.rootNode();
 
+    if (!root_node)
+    {
+        return abs_tree;
+    }
     if( root_node->model.registration_ID == "Root" )
     {
         root_node->graphic_node = &first_qt_node;
+        root_node->size = _scene->getNodeSize(first_qt_node);
+        if (root_node->children_index.empty())
+        {
+            return abs_tree;
+        }
         int root_child_index = root_node->children_index.front();
         root_node = abs_tree.node(root_child_index);
     }
 
     recursiveLoadStep(cursor, abs_tree, root_node, &first_qt_node, 1 );
     NodeReorder( *_scene, abs_tree );
+    return abs_tree;
 }
 
 void GraphicContainer::appendTreeToNode(Node &node, AbsBehaviorTree& subtree)

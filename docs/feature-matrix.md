@@ -1,0 +1,14 @@
+# Feature matrix
+
+The Groot2 column reflects the [public product page](https://www.behaviortree.dev/groot/). The [verification record](verification.md) describes the Workbench test scope.
+
+| Function | Groot 1 | Workbench | Public Groot2 capability |
+| --- | --- | --- | --- |
+| Drag-and-drop tree editing, automatic layout, custom palette and undo | Available | Existing scene operations, subtree editing and SVG export | Drag-and-drop editor |
+| BehaviorTree.CPP versions | 3.x | Legacy XML, 4.x manifests and XML, legacy and v4 publishers, and legacy and v4 logs | 3 and 4 |
+| Multi-file projects | Single-document editor | `.btproj`, nested includes, project navigation and per-file saving | Multi-file projects |
+| XML preview, node search, second tree view | Basic palette filtering | Live XML preview, node navigation across trees and a second canvas | Live XML, large-tree search and split view |
+| Real-time monitoring | Legacy publisher and v3 snapshots | Runtime subtree instances, status, Blackboard scopes and `.btlog` recording | Runtime execution, blackboard and recording |
+| Execution control | None | Breakpoints and return-status replacement. Hook phases follow the connected publisher | Breakpoints, fault injection and dummy substitutions |
+| Replay and profiling | Legacy `.fbl` replay | `.fbl`, `.btlog` and SQLite replay, speed control, name and time filters, running durations and status counts | Replay speeds, transition filters and running duration |
+| Large trees and logs | No measured performance baseline | Automated cases exceed 1,000 tree nodes and 250,000 transitions | Large-tree search and monitoring |

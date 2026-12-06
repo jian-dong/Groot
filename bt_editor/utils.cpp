@@ -294,7 +294,7 @@ AbsBehaviorTree BuildTreeFromScene(const QtNodes::FlowScene *scene,
         abs_node.pos  = scene->getNodePosition(*node) ;
         abs_node.size = scene->getNodeSize(*node);
         abs_node.graphic_node = node;
-        abs_node.ports_mapping = bt_model->getCurrentPortMapping();
+        abs_node.ports_mapping = bt_model->getCurrentPortMapping(true);
 
         auto added_node = tree.addNode( parent, std::move(abs_node) );
 
@@ -321,12 +321,17 @@ AbsBehaviorTree BuildTreeFromXML(const QDomElement& bt_root, const NodeModels& m
     }
 
     //-------------------------------------
-    std::function<void(AbstractTreeNode* parent, QDomElement)> recursiveStep;
-    recursiveStep = [&](AbstractTreeNode* parent, QDomElement xml_node)
+    std::function<void(AbstractTreeNode*, QDomElement, int)> recursiveStep;
+    recursiveStep = [&](AbstractTreeNode* parent, QDomElement xml_node, int depth)
     {
+        if (depth > 256)
+        {
+            throw std::runtime_error("The tree exceeds the supported nesting depth");
+        }
         // The nodes with a ID used that QString to insert into the registry()
         QString modelID = xml_node.tagName();
-        if( xml_node.hasAttribute("ID") )
+        if (xml_node.hasAttribute("ID") &&
+            BT::convertFromString<NodeType>(modelID.toStdString()) != NodeType::UNDEFINED)
         {
             modelID = xml_node.attribute("ID");
         }
@@ -352,7 +357,7 @@ AbsBehaviorTree BuildTreeFromXML(const QDomElement& bt_root, const NodeModels& m
         for( int attr=0; attr < attributes.size(); attr++ )
         {
             auto attribute = attributes.item(attr).toAttr();
-            if( attribute.name() != "ID" && attribute.name() != "name")
+            if( attribute.name() != "name" && (attribute.name() != "ID" || modelID == xml_node.tagName()))
             {
                 tree_node.ports_mapping.insert( { attribute.name(), attribute.value() } );
             }
@@ -364,22 +369,25 @@ AbsBehaviorTree BuildTreeFromXML(const QDomElement& bt_root, const NodeModels& m
              !child.isNull();
              child = child.nextSiblingElement( ) )
         {
-            recursiveStep( added_node, child );
+            recursiveStep(added_node, child, depth + 1);
         }
     };
 
     auto first_child = bt_root.firstChildElement();
     if( first_child.tagName() == "Root")
     {
-        QMessageBox::question(nullptr,
-                              "Fix your file!",
-                              "Please remove the node <Root> from your <BehaviorTree>",
-                              QMessageBox::Ok );
         first_child = first_child.firstChildElement();
     }
 
-    // start recursion
-    recursiveStep( nullptr, first_child );
+    if (first_child.isNull() || !first_child.nextSiblingElement().isNull())
+    {
+        throw std::runtime_error("A BehaviorTree must contain exactly one root node");
+    }
+    AbstractTreeNode root;
+    root.instance_name = QStringLiteral("Root");
+    root.model = models.at(root.instance_name);
+    auto* layout_root = tree.addNode(nullptr, std::move(root));
+    recursiveStep(layout_root, first_child, 0);
 
     return tree;
 }
@@ -519,6 +527,12 @@ getStyleFromStatus(NodeStatus status, NodeStatus prev_status)
         conn_style.NormalColor = node_style.NormalBoundaryColor;
     }
 
+    if (status == NodeStatus::SKIPPED)
+    {
+        node_style.NormalBoundaryColor = QColor(100, 140, 220);
+        node_style.ShadowColor = node_style.NormalBoundaryColor;
+        conn_style.NormalColor = node_style.NormalBoundaryColor;
+    }
     return {node_style, conn_style};
 }
 

@@ -57,8 +57,6 @@ protected:
 
   void drawBackground(QPainter* painter, const QRectF& r) override;
 
-  void showEvent(QShowEvent *event) override;
-
 protected:
 
   FlowScene * scene();

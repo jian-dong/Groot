@@ -15,11 +15,9 @@ NodeModels ReadTreeNodesModel(const QDomElement& root);
 void RecursivelyCreateXml(const QtNodes::FlowScene &scene,
                           QDomDocument& doc,
                           QDomElement& parent_element,
-                          const QtNodes::Node* node);
+                          const QtNodes::Node* node, bool format4);
 
-bool VerifyXML(QDomDocument& doc,
-               const std::vector<QString> &registered_ID,
-               std::vector<QString> &error_messages);
+void VerifyXml4(const QDomDocument& doc, const NodeModels& models);
 
 NodeModel buildTreeNodeModelFromXML(const QDomElement &node);
 

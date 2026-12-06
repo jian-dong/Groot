@@ -13,6 +13,7 @@
 #include <map>
 #include <functional>
 #include <QSvgRenderer>
+#include <set>
 #include "bt_editor/bt_editor_base.h"
 #include "bt_editor/utils.h"
 
@@ -59,7 +60,7 @@ public:
 
     const QString& instanceName() const;
 
-    PortsMapping getCurrentPortMapping() const;
+    PortsMapping getCurrentPortMapping(bool explicit_only = false) const;
 
     QWidget *embeddedWidget() final { return _main_widget; }
 
@@ -102,6 +103,8 @@ protected:
 
 private:
     const NodeModel _model;
+    PortsMapping _extra_port_mapping;
+    std::set<QString> _explicit_ports;
     QString _instance_name;
     QSvgRenderer* _icon_renderer;
 

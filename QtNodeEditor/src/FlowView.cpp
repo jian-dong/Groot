@@ -395,15 +395,6 @@ drawBackground(QPainter* painter, const QRectF& r)
 }
 
 
-void
-FlowView::
-showEvent(QShowEvent *event)
-{
-  _scene->setSceneRect(this->rect());
-  QGraphicsView::showEvent(event);
-}
-
-
 FlowScene *
 FlowView::
 scene()

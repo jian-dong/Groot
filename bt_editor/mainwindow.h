@@ -11,6 +11,7 @@
 #include <deque>
 #include <thread>
 #include <mutex>
+#include <optional>
 #include <nodes/DataModelRegistry>
 
 #include "graphic_container.h"
@@ -18,6 +19,15 @@
 #include "sidepanel_editor.h"
 #include "sidepanel_replay.h"
 #include "models/SubtreeNodeModel.hpp"
+#include "tree_project.h"
+
+class QDockWidget;
+class QComboBox;
+class QGraphicsView;
+class QLineEdit;
+class QListWidget;
+class QPlainTextEdit;
+class QTreeWidget;
 
 #ifdef ZMQ_FOUND
 #include "sidepanel_monitor.h"
@@ -32,6 +42,7 @@ class FlowView;
 class FlowScene;
 class Node;
 }
+
 
 class MainWindow : public QMainWindow
 {
@@ -51,7 +62,10 @@ public:
                         QWidget *parent = nullptr);
     ~MainWindow() override;
 
-    void loadFromXML(const QString &xml_text);
+    bool loadFromXML(const QString &xml_text, QString* error = nullptr);
+    bool loadTreeFile(const QString& path, QString* error = nullptr);
+    bool loadReplayFile(const QString& path, QString* error = nullptr);
+    bool saveTreeProject(QString* error = nullptr);
 
     QString saveToXML() const ;
 
@@ -151,10 +165,26 @@ public:
 private:
 
     void updateCurrentMode();
+    void switchMode(GraphicMode mode);
+    void clearTabs();
+    void resetRuntimeTabs();
+    void focusRuntimeNode(const QString& tree, int index);
+    void onReplayNodeStates(const QString& tree, const std::vector<Replay::NodeState>& states);
+    void updateNodeStyle(QtNodes::Node& node, NodeStatus current, NodeStatus previous);
+    void loadTreeFileAsync(const QString& path);
+    bool applyTreeProject(std::shared_ptr<TreeProject> project, QString* error);
+    void setupWorkspaceTools();
+    void updateWorkspaceTools();
+    void scheduleWorkspaceUpdate();
+    void refreshSearchResults();
+    void updateComparison(bool fit = false);
+    void refreshProjectFiles();
+    void saveTreeAs(bool project);
+    void chooseTreeFile(const QString& name);
+    bool validateForSave(QString* error) const;
+    QDomDocument buildEditorDocument() const;
 
     bool eventFilter(QObject *obj, QEvent *event) override;
-
-    void showEvent(QShowEvent *event) override;
 
     void resizeEvent(QResizeEvent *) override;
 
@@ -173,12 +203,23 @@ private:
     struct SavedState
     {
         QString main_tree;
+        QString btcpp_format;
+        NodeModels models;
         QString current_tab_name;
+        QStringList tab_order;
+        std::shared_ptr<TreeProject> project;
         QTransform view_transform;
         QRectF view_area;
         std::map<QString, QByteArray> json_states;
         bool operator ==( const SavedState& other) const;
         bool operator !=( const SavedState& other) const { return !( *this == other); }
+    };
+
+    struct EditorWorkspace
+    {
+        SavedState state;
+        std::deque<SavedState> undo;
+        std::deque<SavedState> redo;
     };
 
     void loadSavedStateFromJson(SavedState state);
@@ -194,6 +235,7 @@ private:
     std::shared_ptr<QtNodes::DataModelRegistry> _model_registry;
 
     std::map<QString, GraphicContainer*> _tab_info;
+    std::map<QString, AbsBehaviorTree> _runtime_trees;
 
     std::mutex _mutex;
 
@@ -205,11 +247,29 @@ private:
     NodeModels _treenode_models;
 
     QString _main_tree;
+    QString _btcpp_format = QStringLiteral("4");
+    std::shared_ptr<TreeProject> _project;
+    quint64 _project_open_revision = 0;
+    std::optional<EditorWorkspace> _editor_workspace;
+    QDockWidget* _xml_dock = nullptr;
+    QDockWidget* _search_dock = nullptr;
+    QDockWidget* _compare_dock = nullptr;
+    QDockWidget* _project_dock = nullptr;
+    QPlainTextEdit* _xml_preview = nullptr;
+    QLineEdit* _node_query = nullptr;
+    QListWidget* _node_results = nullptr;
+    QComboBox* _comparison_tree = nullptr;
+    QGraphicsView* _comparison_view = nullptr;
+    QTreeWidget* _project_files = nullptr;
+    QAction* _save_as_action = nullptr;
+    QAction* _create_project_action = nullptr;
+    QTimer* _workspace_timer = nullptr;
 
     SidepanelEditor* _editor_widget;
     SidepanelReplay* _replay_widget;
 #ifdef ZMQ_FOUND
     SidepanelMonitor* _monitor_widget;
+    bool _close_after_monitor_disconnect = false;
 #endif
 
     QString _monitor_address;

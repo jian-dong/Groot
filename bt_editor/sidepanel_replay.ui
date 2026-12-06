@@ -43,12 +43,62 @@
    <item>
     <widget class="QLineEdit" name="lineEditFilter">
      <property name="placeholderText">
-      <string>Filter by Node Name</string>
+      <string>Filter by node name or type</string>
      </property>
      <property name="clearButtonEnabled">
       <bool>true</bool>
      </property>
     </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="timeRangeLayout">
+     <item>
+      <widget class="QLabel" name="fromLabel">
+       <property name="text">
+        <string>From</string>
+       </property>
+       <property name="buddy">
+        <cstring>timeFrom</cstring>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDoubleSpinBox" name="timeFrom">
+       <property name="decimals">
+        <number>6</number>
+       </property>
+       <property name="suffix">
+        <string> s</string>
+       </property>
+       <property name="keyboardTracking">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="throughLabel">
+       <property name="text">
+        <string>Through</string>
+       </property>
+       <property name="buddy">
+        <cstring>timeThrough</cstring>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDoubleSpinBox" name="timeThrough">
+       <property name="decimals">
+        <number>6</number>
+       </property>
+       <property name="suffix">
+        <string> s</string>
+       </property>
+       <property name="keyboardTracking">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QTableView" name="tableView">
@@ -61,7 +111,7 @@
       <set>QAbstractItemView::NoEditTriggers</set>
      </property>
      <property name="selectionMode">
-      <enum>QAbstractItemView::NoSelection</enum>
+      <enum>QAbstractItemView::SingleSelection</enum>
      </property>
      <property name="selectionBehavior">
       <enum>QAbstractItemView::SelectRows</enum>
@@ -125,6 +175,19 @@
       </spacer>
      </item>
      <item>
+      <widget class="QLabel" name="speedLabel">
+       <property name="text">
+        <string>Speed</string>
+       </property>
+       <property name="buddy">
+        <cstring>playSpeed</cstring>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="playSpeed"/>
+     </item>
+     <item>
       <widget class="QPushButton" name="pushButtonPlay">
        <property name="enabled">
         <bool>false</bool>
@@ -172,6 +235,13 @@ QPushButton:unchecked{
       </widget>
      </item>
     </layout>
+   </item>
+   <item>
+    <widget class="QPushButton" name="profileButton">
+     <property name="text">
+      <string>Node profile</string>
+     </property>
+    </widget>
    </item>
    <item>
     <widget class="QSlider" name="timeSlider">

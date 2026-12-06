@@ -34,7 +34,7 @@
      <item row="0" column="0">
       <widget class="QLabel" name="label">
        <property name="text">
-        <string>Server IP:</string>
+        <string>Host</string>
        </property>
       </widget>
      </item>
@@ -60,7 +60,7 @@
      <item row="1" column="0">
       <widget class="QLabel" name="label_publisher">
        <property name="text">
-        <string>Publisher Port:</string>
+        <string>Publisher port</string>
        </property>
       </widget>
      </item>
@@ -77,7 +77,7 @@
      <item row="2" column="0">
       <widget class="QLabel" name="label_2">
        <property name="text">
-        <string>Server Port:</string>
+        <string>Server port</string>
        </property>
       </widget>
      </item>
@@ -93,7 +93,7 @@
    <item>
     <widget class="QLabel" name="labelCount">
      <property name="text">
-      <string>Messages Received: 0</string>
+      <string>Disconnected</string>
      </property>
     </widget>
    </item>

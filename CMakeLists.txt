@@ -1,220 +1,141 @@
-cmake_minimum_required(VERSION 3.2)
+cmake_minimum_required(VERSION 3.20)
+project(BehaviorTreeWorkbench VERSION 0.1.0 LANGUAGES CXX)
 
-# Update the policy setting to avoid an error when loading the ament_cmake package
-# at the current cmake version level
-if(POLICY CMP0057)
-    cmake_policy(SET CMP0057 NEW)
-endif()
+include(CTest)
+include(GNUInstallDirs)
+include(FetchContent)
 
-project(groot)
-
-find_package(Qt5 COMPONENTS  Core Widgets Gui OpenGL Xml Svg)
-set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH}  "${CMAKE_CURRENT_LIST_DIR}/cmake")
-
-if(NOT CMAKE_VERSION VERSION_LESS 3.1)
-    set(CMAKE_CXX_STANDARD 11)
-    set(CMAKE_CXX_STANDARD_REQUIRED ON)
-else()
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
-endif()
-
-#############################################################
-find_package(ament_cmake QUIET)
-find_package(catkin QUIET)
-
-if(ament_cmake_FOUND)
-  find_package(ament_index_cpp REQUIRED)
-  find_package(behaviortree_cpp_v3 REQUIRED)
-
-  set(dependencies
-    behaviortree_cpp_v3
-  )
-
-  message(STATUS "---------------------")
-  message(STATUS "Compiling with AMENT.")
-  message(STATUS "---------------------")
-elseif(catkin_FOUND OR CATKIN_DEVEL_PREFIX OR CATKIN_BUILD_BINARY_PACKAGE )
-# http://answers.ros.org/question/230877/optionally-build-a-package-with-catkin/
-  set(catkin_FOUND 1)
-  # add_definitions( -DUSING_ROS )
-
-  find_package(catkin REQUIRED COMPONENTS behaviortree_cpp_v3)
-
-  message(STATUS "----------------------")
-  message(STATUS "Compiling with CATKIN.")
-  message(STATUS "----------------------")
-
-  catkin_package(
-    INCLUDE_DIRS 
-    LIBRARIES qt_node_editor
-    CATKIN_DEPENDS behaviortree_cpp_v3
-    DEPENDS 
-    )
-endif()
-#############################################################
-
-set(CMAKE_INCLUDE_CURRENT_DIR ON)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-add_definitions(${Qt5Widgets_DEFINITIONS} -DNODE_EDITOR_STATIC )
-set(CMAKE_CXX_FLAGS "${Qt5Widgets_EXECUTABLE_COMPILE_FLAGS}")
+set(GROOT_QT_MAJOR 5 CACHE STRING "Qt major version to build with (5 or 6)")
+set_property(CACHE GROOT_QT_MAJOR PROPERTY STRINGS 5 6)
+if(NOT GROOT_QT_MAJOR MATCHES "^[56]$")
+    message(FATAL_ERROR "GROOT_QT_MAJOR must be 5 or 6")
+endif()
+set(GROOT_QT Qt${GROOT_QT_MAJOR})
+find_package(${GROOT_QT} REQUIRED COMPONENTS Widgets Xml Svg Concurrent)
+find_package(SQLite3 REQUIRED)
 
-#set (CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -fno-omit-frame-pointer -fsanitize=address")
-#set (CMAKE_LINKER_FLAGS_DEBUG "${CMAKE_STATIC_LINKER_FLAGS_DEBUG} -fno-omit-frame-pointer -fsanitize=address")
-
-if(ament_cmake_FOUND)
-  INCLUDE_DIRECTORIES(include ./QtNodeEditor/include ./)
-else()
-  INCLUDE_DIRECTORIES(${catkin_INCLUDE_DIRS} ./QtNodeEditor/include ./  )
+option(GROOT_ENABLE_MONITOR "Build the ZeroMQ monitor" ON)
+if(GROOT_ENABLE_MONITOR)
+    find_package(cppzmq REQUIRED)
 endif()
 
-add_subdirectory( QtNodeEditor )
+set(GROOT_BTCPP_SOURCE_DIR "" CACHE PATH "Path to a BehaviorTree.CPP 4.x source checkout")
+function(add_behavior_tree_dependency)
+    set(BUILD_TESTING OFF)
+    set(BTCPP_BUILD_TOOLS OFF)
+    set(BTCPP_EXAMPLES OFF)
+    set(BTCPP_SHARED_LIBS OFF)
+    set(BTCPP_GROOT_INTERFACE ${GROOT_ENABLE_MONITOR})
+    set(BTCPP_SQLITE_LOGGING ON)
+    set(USE_V3_COMPATIBLE_NAMES ON)
+    set(USE_VENDORED_CPPZMQ OFF)
+    set(CMAKE_AUTOMOC OFF)
+    set(CMAKE_AUTOUIC OFF)
+    set(CMAKE_AUTORCC OFF)
 
-##########################################
-# FIX ME in the future....
-
-set(BUILD_EXAMPLES   OFF CACHE BOOL "")
-set(BUILD_UNIT_TESTS OFF CACHE BOOL "")
-set(BUILD_TOOLS OFF CACHE BOOL "")
-set(BUILD_TESTING OFF CACHE BOOL "")
-set(CATKIN_ENABLE_TESTING OFF CACHE BOOL "")
-
-if(NOT catkin_FOUND AND NOT ament_cmake_FOUND)
-
-    if(NOT EXISTS depend/BehaviorTree.CPP)
-      message("Can't find the submodule BehaviorTree.CPP")
-      message("Run [git submodule update --init --recursive]")
-    endif()
-
-    SET(BUILD_EXAMPLES OFF CACHE BOOL "Build tutorials and examples" FORCE)
-    SET(BUILD_UNIT_TESTS OFF CACHE BOOL "Build the unit tests" FORCE)
-    SET(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries" FORCE)
-
-    # look for BehaviorTree.CPP as submodule
-    # use git submodule only if you are not compiling with catkin
-    add_subdirectory( depend/BehaviorTree.CPP )
-    include_directories( depend/BehaviorTree.CPP/include )
-
-    message(STATUS "----------------------------------")
-    message(STATUS "BehaviourTree.CPP submodule found.")
-    message(STATUS "----------------------------------")
-endif()
-
-##########################################
-
-set(APP_CPPS
-    ./bt_editor/models/BehaviorTreeNodeModel.cpp
-    ./bt_editor/models/SubtreeNodeModel.cpp
-
-    ./bt_editor/mainwindow.cpp
-    ./bt_editor/editor_flowscene.cpp
-    ./bt_editor/utils.cpp
-    ./bt_editor/bt_editor_base.cpp
-    ./bt_editor/graphic_container.cpp
-    ./bt_editor/startup_dialog.cpp
-
-    ./bt_editor/sidepanel_editor.cpp
-    ./bt_editor/sidepanel_replay.cpp
-    ./bt_editor/custom_node_dialog.cpp
-
-    ./bt_editor/XML_utilities.cpp
-    )
-
-set(RESOURCE_FILES
-    ./bt_editor/resources/icons.qrc
-    ./bt_editor/resources/style.qrc
-    ./test_data/test_files.qrc
-    )
-
-set(FORMS_UI
-  ./bt_editor/about_dialog.ui
-  ./bt_editor/mainwindow.ui
-  ./bt_editor/action_form.ui
-  ./bt_editor/sidepanel_editor.ui
-  ./bt_editor/sidepanel_replay.ui
-  ./bt_editor/startup_dialog.ui
-  ./bt_editor/custom_node_dialog.ui
-  )
-
-find_package(ZMQ)
-
-if( ZMQ_FOUND )
-    message(STATUS "ZeroMQ found.")
-    add_definitions( -DZMQ_FOUND )
-
-    set(APP_CPPS ${APP_CPPS} ./bt_editor/sidepanel_monitor.cpp )
-    set(FORMS_UI ${FORMS_UI} ./bt_editor/sidepanel_monitor.ui )
-
-else()
-    message(WARNING "ZeroMQ NOT found. Real-time monitoring disabled.")
-endif()
-
-QT5_WRAP_UI(FORMS_HEADERS ${FORMS_UI})
-
-add_library(behavior_tree_editor SHARED
-    ${APP_CPPS}
-    ${FORMS_HEADERS}
-)
-
-SET(GROOT_DEPENDENCIES QtNodeEditor ncurses ncursesw tinfo )
-
-if(ament_cmake_FOUND)
-    ament_target_dependencies(behavior_tree_editor ${dependencies})
-elseif( catkin_FOUND )
-    SET(GROOT_DEPENDENCIES ${GROOT_DEPENDENCIES} ${catkin_LIBRARIES} )
-else()
-    SET(GROOT_DEPENDENCIES ${GROOT_DEPENDENCIES} behaviortree_cpp_v3 )
-endif()
-
-if( ZMQ_FOUND )
-    if (APPLE)
-        find_package(cppzmq)
-        SET(GROOT_DEPENDENCIES ${GROOT_DEPENDENCIES} cppzmq)
+    if(GROOT_BTCPP_SOURCE_DIR)
+        set(source_dir "${GROOT_BTCPP_SOURCE_DIR}")
     else()
-        SET(GROOT_DEPENDENCIES ${GROOT_DEPENDENCIES} zmq)
+        FetchContent_Declare(btcpp
+            GIT_REPOSITORY https://github.com/BehaviorTree/BehaviorTree.CPP.git
+            GIT_TAG 365b2e499d34ba1220588188a7aa045158909b0f
+            SOURCE_SUBDIR _groot_handles_add_subdirectory)
+        FetchContent_MakeAvailable(btcpp)
+        set(source_dir "${btcpp_SOURCE_DIR}")
     endif()
+    add_subdirectory("${source_dir}" "${CMAKE_BINARY_DIR}/btcpp" EXCLUDE_FROM_ALL)
+    set(workbench_btcpp_source "${source_dir}" PARENT_SCOPE)
+endfunction()
+add_behavior_tree_dependency()
+
+# The v3 headers are only used to read the legacy FlatBuffers wire format.
+# The executable and its tests link to a single BehaviorTree.CPP library (4.x).
+set(legacy_btcpp_include "${CMAKE_CURRENT_SOURCE_DIR}/depend/BehaviorTree.CPP/include")
+if(NOT EXISTS "${legacy_btcpp_include}/behaviortree_cpp_v3/flatbuffers/BT_logger_generated.h")
+    message(FATAL_ERROR "Initialize the legacy schema submodule with git submodule update --init.")
 endif()
 
-target_link_libraries(behavior_tree_editor ${GROOT_DEPENDENCIES} )
+add_subdirectory(QtNodeEditor)
 
-
-add_executable(Groot ./bt_editor/main.cpp  ${RESOURCE_FILES})
-target_link_libraries(Groot behavior_tree_editor )
-
-add_subdirectory(test)
-
-######################################################
-# INSTALL
-if(ament_cmake_FOUND)
-    set( GROOT_LIB_DESTINATION   lib )
-    set( GROOT_INC_DESTINATION   include )
-    set( GROOT_BIN_DESTINATION   lib/${PROJECT_NAME} )
-elseif(catkin_FOUND)
-    set( GROOT_LIB_DESTINATION   ${CATKIN_PACKAGE_LIB_DESTINATION} )
-    set( GROOT_INC_DESTINATION   ${CATKIN_PACKAGE_INCLUDE_DESTINATION} )
-    set( GROOT_BIN_DESTINATION   ${CATKIN_PACKAGE_BIN_DESTINATION} )
-else()
-    set( GROOT_LIB_DESTINATION   lib )
-    set( GROOT_INC_DESTINATION   include )
-    set( GROOT_BIN_DESTINATION   bin )
-    
-    INSTALL( FILES ${CMAKE_CURRENT_SOURCE_DIR}/groot_icon.png
-			 DESTINATION share/icons/hicolor/256x256)
-			 
-	INSTALL( FILES ${CMAKE_CURRENT_SOURCE_DIR}/Groot.desktop
-			 DESTINATION share/applications)
-    
+add_library(behavior_tree_editor STATIC
+    bt_editor/models/BehaviorTreeNodeModel.cpp
+    bt_editor/models/SubtreeNodeModel.cpp
+    bt_editor/mainwindow.cpp
+    bt_editor/mainwindow_workspace.cpp
+    bt_editor/tree_project.cpp
+    bt_editor/editor_flowscene.cpp
+    bt_editor/utils.cpp
+    bt_editor/bt_editor_base.cpp
+    bt_editor/runtime_tree.cpp
+    bt_editor/replay_log.cpp
+    bt_editor/graphic_container.cpp
+    bt_editor/startup_dialog.cpp
+    bt_editor/sidepanel_editor.cpp
+    bt_editor/sidepanel_replay.cpp
+    bt_editor/custom_node_dialog.cpp
+    bt_editor/XML_utilities.cpp
+)
+target_include_directories(behavior_tree_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(behavior_tree_editor SYSTEM PUBLIC "${legacy_btcpp_include}")
+target_link_libraries(behavior_tree_editor PUBLIC QtNodeEditor BT::behaviortree_cpp)
+target_link_libraries(behavior_tree_editor PRIVATE SQLite::SQLite3 ${GROOT_QT}::Concurrent)
+if(GROOT_ENABLE_MONITOR)
+    target_sources(behavior_tree_editor PRIVATE bt_editor/sidepanel_monitor.cpp)
+    target_compile_definitions(behavior_tree_editor PUBLIC ZMQ_FOUND)
+    target_link_libraries(behavior_tree_editor PUBLIC cppzmq)
 endif()
 
-INSTALL(TARGETS behavior_tree_editor LIBRARY DESTINATION ${GROOT_LIB_DESTINATION} )
-INSTALL(TARGETS Groot RUNTIME DESTINATION ${GROOT_BIN_DESTINATION} )
+set(GROOT_APP_RESOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/bt_editor/resources/icons.qrc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bt_editor/resources/style.qrc"
+)
+add_executable(Groot bt_editor/main.cpp ${GROOT_APP_RESOURCES} test_data/test_files.qrc)
+set_target_properties(Groot PROPERTIES OUTPUT_NAME bt-workbench)
+target_compile_definitions(Groot PRIVATE WORKBENCH_VERSION="${PROJECT_VERSION}")
+target_link_libraries(Groot PRIVATE behavior_tree_editor)
 
-if(ament_cmake_FOUND)
-  ament_export_include_directories(include)
-  ament_export_dependencies(${GROOT_DEPENDENCIES} ${dependencies})
-  ament_export_libraries(behavior_tree_editor)
-  ament_package()
+if(BUILD_TESTING)
+    add_subdirectory(test)
 endif()
+
+install(TARGETS Groot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES bt-workbench.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES bt_editor/resources/svg/workbench.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+    RENAME bt-workbench.svg)
+install(FILES QtNodeEditor/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses
+    RENAME QtNodeEditor-BSD-3-Clause.txt)
+install(FILES "${legacy_btcpp_include}/behaviortree_cpp_v3/flatbuffers/LICENSE.txt"
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME FlatBuffers-Apache-2.0.txt)
+install(FILES LICENSE README.md ARCHITECTURE.md ROADMAP.md THIRD_PARTY_NOTICES.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
+    FILES_MATCHING PATTERN "*.md")
+install(FILES depend/BehaviorTree.CPP/LICENSE
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME BehaviorTree.CPP-v3-MIT.txt)
+install(FILES "${workbench_btcpp_source}/LICENSE"
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME BehaviorTree.CPP-MIT.txt)
+install(FILES "${workbench_btcpp_source}/3rdparty/tinyxml2/LICENSE.txt"
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME TinyXML2-zlib.txt OPTIONAL)
+install(FILES "${workbench_btcpp_source}/3rdparty/minitrace/LICENSE"
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME minitrace-MIT.txt OPTIONAL)
+install(FILES "${workbench_btcpp_source}/3rdparty/minicoro/LICENSE"
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME minicoro-MIT.txt OPTIONAL)
+if(GROOT_ENABLE_MONITOR)
+    install(FILES "${workbench_btcpp_source}/3rdparty/cppzmq/LICENSE"
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME cppzmq-MIT.txt OPTIONAL)
+endif()
+
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME bt-workbench)
+set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+set(CPACK_PACKAGE_CHECKSUM SHA256)
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+include(CPack)
