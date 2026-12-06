@@ -10,10 +10,6 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        qt: [5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,15 +17,10 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          if [ "${{ matrix.qt }}" = 5 ]; then
-            qt_packages="qtbase5-dev libqt5svg5-dev"
-          else
-            qt_packages="qt6-base-dev qt6-svg-dev"
-          fi
-          sudo apt-get install -y --no-install-recommends $qt_packages cppzmq-dev libzmq3-dev libsqlite3-dev ninja-build
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-svg-dev cppzmq-dev libzmq3-dev libsqlite3-dev ninja-build
       - name: Configure and build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGROOT_QT_MAJOR=${{ matrix.qt }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
       - name: Test
         run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure

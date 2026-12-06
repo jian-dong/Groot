@@ -26,4 +26,13 @@ One Qt 6.4.2 run measured about 570 ms to load and serialize the 1,232-node scen
 
 ## Linked dependencies
 
-REA `inspect-elf-dependencies` on the Qt 5 and Qt 6 Workbench binaries reported system Qt, ZeroMQ, SQLite and standard platform libraries. The application executable has no Node.js or REA dependency. Evidence records are `ev_dc2366ebfe918d3a8f120ec48ae23bad8999f9e678a5fa9fa4b66328e80433a1` (Qt 5) and `ev_1e022c5f56ce50c4ffe17dc7b2c69cb885b2c93f0c08a190f63d9bc7f7ec9e54` (Qt 6). Later install inspection found the expected ZeroMQ dependency on the monitored build, and the monitor-disabled build had no ZeroMQ `DT_NEEDED` entry. Records `ev_e6813900f9302066278658a5640af43060ee250704abace354fa79a2ea5cb840` and `ev_d2201949d89969d82b18cf0262094f156a8357e7c7703ecf26e39fa3101ad0c1` identify the inspected builds. Packet, core and raw evidence files are kept outside the project source tree.
+Before the switch to Qt 6, REA `inspect-elf-dependencies` reported system Qt, ZeroMQ, SQLite and standard platform libraries for the Workbench. Historical records are `ev_dc2366ebfe918d3a8f120ec48ae23bad8999f9e678a5fa9fa4b66328e80433a1` (Qt 5) and `ev_1e022c5f56ce50c4ffe17dc7b2c69cb885b2c93f0c08a190f63d9bc7f7ec9e54` (Qt 6). Later install inspections are `ev_e6813900f9302066278658a5640af43060ee250704abace354fa79a2ea5cb840` and `ev_d2201949d89969d82b18cf0262094f156a8357e7c7703ecf26e39fa3101ad0c1`.
+
+For fresh Qt 6.4.2 release builds with BehaviorTree.CPP 4.11.1 at `365b2e49`, REA ran `inspect_elf_dependencies` with `detail: summary` on each `bt-workbench` executable. `inspect_analysis_view` retrieved the full `elf-dependencies` collection `needed` from each retained record.
+
+| Build | SHA-256 | REA evidence |
+| --- | --- | --- |
+| Default | `b96dbaab9d2bec878fb5e13b2da9e12bc93258b0c9da6bb4d95d80b2fd9b514e` | `ev_31d04f1b5a723faa0bdbbf63148bcd38e17607e6db3b6d9286f568ab921d86c1` |
+| Monitor disabled | `2c11858191b4bef332dd46351ea7bfb991058b39721cf7db3be0736456fcd78b` | `ev_e4990ad723f954f23b465e4bb5d452be6b7b2193ecda6b83b48f08b92c9ac227` |
+
+Both Linux x86-64 executables declare Qt 6 Widgets, SVG, GUI, XML and Core, and neither declares a Qt 5 library, Node.js or REA. Only the default build declares `libzmq.so.5`. This inspection covers direct ELF `DT_NEEDED` entries. It does not resolve transitive dependencies or observe plug-in loading. Packet, core and exported evidence files are kept outside the project source tree.

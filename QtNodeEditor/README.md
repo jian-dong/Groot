@@ -12,16 +12,9 @@ connections. Each new connection fetches available data and propagates is furthe
 
 Each change in the source node is immediately propagated through all the connections updating  the whole graph.
 
-### Platforms
+### Building in Workbench
 
-* OSX (Apple Clang - LLVM 3.6), Linux (x64, gcc-5.0, clang-3.8): [![Build Status](https://travis-ci.org/paceholder/nodeeditor.svg?branch=master)](https://travis-ci.org/paceholder/nodeeditor)
-* Windows (Win32, x64, msvc2015, MinGW 5.3): [![Build status](https://ci.appveyor.com/api/projects/status/wxp47wv3uyyiujjw/branch/master?svg=true)](https://ci.appveyor.com/project/paceholder/nodeeditor/branch/master)
-
-
-### Dependencies
-
-* Qt >5.2
-* CMake 3.2
+This vendored library builds with Qt 6 through the [Workbench build](../README.md#build-and-test-on-linux).
 
 ### Current state
 

@@ -6,7 +6,7 @@
 - [x] Run the original editor against the CrossDoor fixture and export SVG.
 - [x] Capture the original test crash, inspect the core in REA, and trace the call stack in GDB.
 - [x] Move the application to target-based CMake and C++17 with one linked BehaviorTree.CPP 4 runtime. Keep legacy FlatBuffers declarations for older logs.
-- [x] Verify the integrated application with Qt 5.15.13 and Qt 6.4.2.
+- [x] Require Qt 6 for the Workbench build and verify it with Qt 6.4.2.
 
 ## BehaviorTree.CPP 4 and user workflows
 
@@ -17,7 +17,7 @@
 
 ## Distribution
 
-- [x] Verify installation and launch with both Qt versions and with the monitor disabled.
+- [x] Verify installation and launch with Qt 6, with and without live monitoring.
 - [x] Package the Linux x86-64 executable, desktop entry, original Workbench icon, documentation and dependency notices.
 - [x] Exercise editing and live monitoring with over 1,000 nodes, and replay with over 250,000 transitions.
 

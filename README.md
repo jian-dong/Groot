@@ -4,19 +4,19 @@ Behavior Tree Workbench is a C++ and Qt editor, monitor, debugger, and log viewe
 
 ## Build and test on Linux
 
-Use a C++17 compiler and CMake 3.20 or newer. The Linux build uses Qt Widgets, XML and SVG, SQLite, and ZeroMQ for monitoring. Ubuntu 24.04 provides the dependencies for either Qt configuration.
+Use a C++17 compiler, CMake 3.20 or newer, and Qt 6. The Linux build uses Qt Widgets, XML, SVG and Concurrent, plus SQLite and ZeroMQ for monitoring. Ubuntu 24.04 provides these dependencies.
 
 ```sh
 sudo apt-get install build-essential cmake ninja-build libsqlite3-dev \
-  libzmq3-dev cppzmq-dev qtbase5-dev libqt5svg5-dev
+  libzmq3-dev cppzmq-dev qt6-base-dev qt6-svg-dev
 
 git submodule update --init --recursive
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGROOT_QT_MAJOR=5
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 ```
 
-For Qt 6, install `qt6-base-dev` and `qt6-svg-dev` and use `-DGROOT_QT_MAJOR=6` with a separate build directory. Set `-DGROOT_ENABLE_MONITOR=OFF` to build the editor and replay without the ZeroMQ dependency. CMake fetches the pinned BehaviorTree.CPP source by default. For an existing checkout, pass `-DGROOT_BTCPP_SOURCE_DIR=/absolute/path/to/BehaviorTree.CPP`.
+Set `-DGROOT_ENABLE_MONITOR=OFF` to build the editor and replay without the ZeroMQ dependency. CMake fetches the pinned BehaviorTree.CPP source by default. For an existing checkout, pass `-DGROOT_BTCPP_SOURCE_DIR=/absolute/path/to/BehaviorTree.CPP`.
 
 ```sh
 ./build/bt-workbench --version
@@ -31,7 +31,7 @@ cmake --install build --prefix "$PWD/install"
 - **Monitor.** Connect to a running `BT::Groot2Publisher`, inspect Blackboard values, apply debugger hooks and record transitions. Legacy publishers use the v3 protocol selector. [Monitor setup and version support](docs/monitor.md)
 - **Replay.** Open a `.btlog`, SQLite recording or historical `.fbl`. Seek through its timeline, filter transitions, and inspect time spent in `RUNNING` and per-status counts. A log path on the command line opens Replay mode. [Replay and profiling guide](docs/replay.md)
 
-The release archive includes the executable, desktop entry, icon, documentation and license notices. Install the matching Qt, SQLite and ZeroMQ system libraries before running the extracted `bin/bt-workbench`. A monitor-disabled build needs Qt and SQLite.
+The release archive includes the executable, desktop entry, icon, documentation and license notices. Install the matching Qt 6, SQLite and ZeroMQ system libraries before running the extracted `bin/bt-workbench`. A monitor-disabled build needs Qt 6 and SQLite.
 
 See the [verification record](docs/verification.md), [architecture](ARCHITECTURE.md), [Groot 1 baseline](docs/research/01-baseline.md), [runtime and regression evidence](docs/research/02-runtime-and-regressions.md) and [third-party notices](THIRD_PARTY_NOTICES.md) for implementation and verification details.
 

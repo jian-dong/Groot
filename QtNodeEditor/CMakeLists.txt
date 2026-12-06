@@ -39,8 +39,8 @@ target_include_directories(QtNodeEditor
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/nodes/internal"
 )
 target_link_libraries(QtNodeEditor PUBLIC
-  ${GROOT_QT}::Widgets
-  ${GROOT_QT}::Svg
-  ${GROOT_QT}::Xml
+  Qt6::Widgets
+  Qt6::Svg
+  Qt6::Xml
 )
 target_compile_definitions(QtNodeEditor PUBLIC NODE_EDITOR_STATIC)

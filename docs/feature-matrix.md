@@ -1,6 +1,6 @@
 # Feature matrix
 
-The Groot2 column reflects the [public product page](https://www.behaviortree.dev/groot/). The [verification record](verification.md) describes the Workbench test scope.
+Workbench requires Qt 6. The Groot2 column reflects the [public product page](https://www.behaviortree.dev/groot/). The [verification record](verification.md) describes the Workbench test scope.
 
 | Function | Groot 1 | Workbench | Public Groot2 capability |
 | --- | --- | --- | --- |
