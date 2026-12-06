@@ -4,15 +4,19 @@
 #include "bt_editor/sidepanel_monitor.h"
 
 #include <behaviortree_cpp/loggers/groot2_publisher.h>
+#include <behaviortree_cpp/json_export.h>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QSignalBlocker>
+#include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
@@ -23,9 +27,60 @@
 #include <atomic>
 #include <future>
 #include <optional>
+#include <utility>
+
+struct MonitorTestPoint
+{
+    int x;
+    int y;
+};
+
+BT_JSON_CONVERTER(MonitorTestPoint, point)
+{
+    add_field("x", &point.x);
+    add_field("y", &point.y);
+}
 
 namespace
 {
+class ReplacementStatefulAction : public BT::StatefulActionNode
+{
+public:
+    ReplacementStatefulAction(const std::string& name, const BT::NodeConfig& config, int* calls)
+        : StatefulActionNode(name, config), _calls(calls)
+    {}
+
+    static BT::PortsList providedPorts() { return {}; }
+    NodeStatus onStart() override
+    {
+        ++*_calls;
+        return NodeStatus::SUCCESS;
+    }
+    NodeStatus onRunning() override { return NodeStatus::SUCCESS; }
+    void onHalted() override {}
+
+private:
+    int* _calls;
+};
+
+class ReplacementThreadedAction : public BT::ThreadedAction
+{
+public:
+    ReplacementThreadedAction(const std::string& name, const BT::NodeConfig& config, std::atomic_int* calls)
+        : ThreadedAction(name, config), _calls(calls)
+    {}
+
+    static BT::PortsList providedPorts() { return {}; }
+    NodeStatus tick() override
+    {
+        ++*_calls;
+        return NodeStatus::SUCCESS;
+    }
+
+private:
+    std::atomic_int* _calls;
+};
+
 std::pair<std::unique_ptr<BT::Groot2Publisher>, unsigned> startPublisher(const BT::Tree& tree)
 {
     for (int attempt = 0; attempt < 20; ++attempt)
@@ -45,6 +100,30 @@ std::pair<std::unique_ptr<BT::Groot2Publisher>, unsigned> startPublisher(const B
     }
     throw std::runtime_error("No free loopback ports for the test publisher");
 }
+
+void chooseFile(QPushButton* button, const QString& path)
+{
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
+        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+        {
+            if (auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit"))
+            {
+                filename->setText(path);
+                QMetaObject::invokeMethod(dialog, "accept");
+                driver.stop();
+            }
+        }
+    });
+    QTimer::singleShot(3000, &driver, [] {
+        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+        {
+            dialog->reject();
+        }
+    });
+    driver.start(20);
+    QTest::mouseClick(button, Qt::LeftButton);
+}
 } // namespace
 
 class MonitorTest : public QObject
@@ -53,6 +132,10 @@ class MonitorTest : public QObject
 
 private slots:
     void liveWorkflow();
+    void hookConfigurationRoundTrip();
+    void structuredBlackboard();
+    void nodeReplacement_data();
+    void nodeReplacement();
     void largeRuntime();
 };
 
@@ -133,6 +216,9 @@ void MonitorTest::liveWorkflow()
     auto* set = monitor.findChild<QPushButton*>("monitorSetHook");
     auto* result = monitor.findChild<QComboBox*>("monitorHookResult");
     auto* resume = monitor.findChild<QPushButton*>("monitorResume");
+    auto* resume_success = monitor.findChild<QPushButton*>("monitorResumeSuccess");
+    auto* resume_failure = monitor.findChild<QPushButton*>("monitorResumeFailure");
+    auto* autozoom = monitor.findChild<QCheckBox*>("monitorBreakpointAutozoom");
     auto* mode = monitor.findChild<QComboBox*>("monitorHookMode");
     auto* position = monitor.findChild<QComboBox*>("monitorHookPosition");
     auto* record = monitor.findChild<QPushButton*>("monitorRecord");
@@ -144,18 +230,44 @@ void MonitorTest::liveWorkflow()
     QVERIFY(nodes->currentIndex() >= 0);
     QTest::mouseClick(set, Qt::LeftButton);
     QTRY_COMPARE(hooks->topLevelItemCount(), 1);
+    QVERIFY(!resume->isEnabled());
+    QSignalSpy zoom(&monitor, &SidepanelMonitor::zoomToBreakpoint);
+    QSignalSpy focus(&monitor, &SidepanelMonitor::focusRuntimeNode);
+    const QSignalBlocker do_not_save_preference(autozoom);
+    autozoom->setChecked(true);
 
     auto tick = std::async(std::launch::async, [&tree] { return tree.tickOnce(); });
     QTRY_VERIFY(hooks->topLevelItem(0)->text(1).contains("Paused"));
-    result->setCurrentIndex(result->findData(QString("FAILURE")));
-    QTest::mouseClick(resume, Qt::LeftButton);
+    QCOMPARE(zoom.count(), 1);
+    QCOMPARE(focus.count(), 0);
+    QTest::mouseClick(resume_failure, Qt::LeftButton);
     QTRY_VERIFY(tick.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready);
     QCOMPARE(tick.get(), NodeStatus::FAILURE);
+    QTRY_VERIFY(!resume->isEnabled());
     QTRY_VERIFY(tail_status == NodeStatus::FAILURE);
     auto* history = monitor.findChild<QTreeWidget*>("monitorStatusHistory");
     QVERIFY(history);
     QTRY_VERIFY(history->topLevelItemCount() > 0);
     QVERIFY(!history->findItems("Main / tail", Qt::MatchStartsWith, 1).empty());
+
+    autozoom->setChecked(false);
+    tick = std::async(std::launch::async, [&tree] { return tree.tickOnce(); });
+    QTRY_VERIFY(resume->isEnabled());
+    QCOMPARE(zoom.count(), 1);
+    QCOMPARE(focus.count(), 0);
+    QTest::mouseClick(resume_success, Qt::LeftButton);
+    QTRY_VERIFY(tick.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready);
+    QCOMPARE(tick.get(), NodeStatus::SUCCESS);
+    QTRY_VERIFY(!resume->isEnabled());
+    QCOMPARE(tail_calls.load(), 0);
+
+    tick = std::async(std::launch::async, [&tree] { return tree.tickOnce(); });
+    QTRY_VERIFY(resume->isEnabled());
+    QTest::mouseClick(resume, Qt::LeftButton);
+    QTRY_VERIFY(tick.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready);
+    QCOMPARE(tick.get(), NodeStatus::SUCCESS);
+    QTRY_VERIFY(!resume->isEnabled());
+    QCOMPARE(tail_calls.exchange(0), 1);
 
     // A one-shot pre-tick replacement returns its dummy result before the original action.
     auto* remove = monitor.findChild<QPushButton*>("monitorRemoveHook");
@@ -182,27 +294,7 @@ void MonitorTest::liveWorkflow()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const auto log_path = directory.filePath("execution.btlog");
-    QTimer dialog_driver;
-    connect(&dialog_driver, &QTimer::timeout, &monitor, [&] {
-        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
-        {
-            auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit");
-            if (filename)
-            {
-                filename->setText(log_path);
-                QMetaObject::invokeMethod(dialog, "accept");
-                dialog_driver.stop();
-            }
-        }
-    });
-    QTimer::singleShot(3000, &dialog_driver, [] {
-        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
-        {
-            dialog->reject();
-        }
-    });
-    dialog_driver.start(20);
-    QTest::mouseClick(record, Qt::LeftButton);
+    chooseFile(record, log_path);
     QTRY_COMPARE(message->text(), QString("Recording transitions…"));
 
     QCOMPARE(tree.tickOnce(), NodeStatus::FAILURE);
@@ -246,6 +338,213 @@ void MonitorTest::liveWorkflow()
     QCOMPARE(replacement.tickOnce(), NodeStatus::SUCCESS);
     monitor.clear();
     QTRY_VERIFY(!connected);
+}
+
+void MonitorTest::hookConfigurationRoundTrip()
+{
+    constexpr auto xml = R"(
+<root BTCPP_format="4">
+  <BehaviorTree ID="Main"><Sequence><SubTree ID="Worker"/><AlwaysSuccess/></Sequence></BehaviorTree>
+  <BehaviorTree ID="Worker"><AlwaysSuccess/></BehaviorTree>
+</root>)";
+    BT::BehaviorTreeFactory factory;
+    factory.registerBehaviorTreeFromText(xml);
+    auto tree = factory.createTree("Main");
+    auto [publisher, port] = startPublisher(tree);
+    SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+    monitor.show();
+    bool connected = false;
+    connect(&monitor, &SidepanelMonitor::connectionUpdate, [&connected](bool state) { connected = state; });
+    monitor.on_Connect();
+    QTRY_VERIFY(connected);
+
+    monitor.findChild<QTabWidget*>("monitorTools")->setCurrentIndex(1);
+    auto* nodes = monitor.findChild<QComboBox*>("monitorNode");
+    auto* hooks = monitor.findChild<QTreeWidget*>("monitorHooks");
+    auto* result = monitor.findChild<QComboBox*>("monitorHookResult");
+    auto* save = monitor.findChild<QPushButton*>("monitorSaveHooks");
+    auto* load = monitor.findChild<QPushButton*>("monitorLoadHooks");
+    auto* message = monitor.findChild<QLabel*>("monitorActivity");
+    const int original_uid = tree.subtrees.at(1)->nodes.front()->UID();
+    nodes->setCurrentIndex(nodes->findData(original_uid));
+    monitor.findChild<QComboBox*>("monitorHookMode")->setCurrentIndex(1);
+    result->setCurrentIndex(result->findData(QString("FAILURE")));
+    QTest::mouseClick(monitor.findChild<QPushButton*>("monitorSetHook"), Qt::LeftButton);
+    QTRY_COMPARE(hooks->topLevelItemCount(), 1);
+    QCOMPARE(tree.tickOnce(), NodeStatus::FAILURE);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("worker.bthooks");
+    chooseFile(save, path);
+    QTRY_COMPARE(message->text(), QString("Hook configuration saved."));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto saved = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(saved.value("version").toInt(), 1);
+    const auto saved_hooks = saved.value("hooks").toArray();
+    QCOMPARE(saved_hooks.size(), 1);
+    QCOMPARE(saved_hooks.first().toObject().value("subtree").toInt(), 1);
+    QVERIFY(!saved_hooks.first().toObject().contains("uid"));
+    file.close();
+
+    // A fresh publisher uses different UIDs. The unnamed subtree also acquires a
+    // different runtime path suffix. The configuration still identifies the node.
+    monitor.clear();
+    QTRY_VERIFY(!connected);
+    publisher.reset();
+    auto replacement = factory.createTree("Main");
+    for (const auto& subtree : replacement.subtrees)
+    {
+        for (const auto& node : subtree->nodes)
+        {
+            // Shift the test runtime's mutable NodeConfig before publishing it.
+            auto& config = const_cast<BT::NodeConfig&>(std::as_const(*node).config());
+            config.uid += 200;
+        }
+    }
+    replacement.subtrees.at(1)->instance_name = "Worker::200";
+    const int replacement_uid = replacement.subtrees.at(1)->nodes.front()->UID();
+    QVERIFY(replacement_uid != original_uid);
+    publisher = std::make_unique<BT::Groot2Publisher>(replacement, port, "127.0.0.1");
+    monitor.on_Connect();
+    QTRY_VERIFY(connected);
+    QCOMPARE(hooks->topLevelItemCount(), 0);
+
+    auto invalid = saved;
+    invalid.insert("hooks", QJsonArray{saved_hooks.first(), saved_hooks.first()});
+    QFile invalid_file(directory.filePath("invalid.bthooks"));
+    QVERIFY(invalid_file.open(QIODevice::WriteOnly));
+    const auto invalid_bytes = QJsonDocument(invalid).toJson();
+    QCOMPARE(invalid_file.write(invalid_bytes), invalid_bytes.size());
+    invalid_file.close();
+    chooseFile(load, invalid_file.fileName());
+    QTRY_VERIFY(message->text().contains("duplicate hooks"));
+    QCOMPARE(hooks->topLevelItemCount(), 0);
+    QCOMPARE(replacement.tickOnce(), NodeStatus::SUCCESS);
+
+    chooseFile(load, path);
+    QTRY_COMPARE(message->text(), QString("Hook configuration loaded."));
+    QCOMPARE(hooks->topLevelItemCount(), 1);
+    QCOMPARE(hooks->topLevelItem(0)->data(0, Qt::UserRole).toInt(), replacement_uid);
+    QCOMPARE(replacement.tickOnce(), NodeStatus::FAILURE);
+    monitor.clear();
+    QTRY_VERIFY(!connected);
+    QCOMPARE(replacement.tickOnce(), NodeStatus::SUCCESS);
+    publisher.reset();
+
+    auto incompatible = factory.createTreeFromText(
+        R"(<root BTCPP_format="4"><BehaviorTree ID="Other"><AlwaysSuccess/></BehaviorTree></root>)");
+    publisher = std::make_unique<BT::Groot2Publisher>(incompatible, port, "127.0.0.1");
+    monitor.on_Connect();
+    QTRY_VERIFY(connected);
+    chooseFile(load, path);
+    QTRY_VERIFY(message->text().contains("different runtime tree"));
+    QCOMPARE(hooks->topLevelItemCount(), 0);
+    monitor.clear();
+    QTRY_VERIFY(!connected);
+}
+
+void MonitorTest::structuredBlackboard()
+{
+    BT::RegisterJsonDefinition<MonitorTestPoint>();
+    auto external_root = BT::Blackboard::create();
+    external_root->set("shared", 42);
+    auto blackboard = BT::Blackboard::create(external_root);
+    blackboard->set("points", std::vector<MonitorTestPoint>{{1, 2}, {3, 4}});
+    BT::BehaviorTreeFactory factory;
+    auto tree = factory.createTreeFromText(
+        R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree></root>)",
+        blackboard);
+    auto [publisher, port] = startPublisher(tree);
+    SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+    monitor.on_Connect();
+    auto* board = monitor.findChild<QTreeWidget*>("monitorBlackboardValues");
+    QTRY_COMPARE(board->topLevelItemCount(), 2);
+    const auto main = board->findItems("Main", Qt::MatchExactly).value(0);
+    const auto global = board->findItems("ROOT", Qt::MatchExactly).value(0);
+    QVERIFY(main);
+    QVERIFY(global);
+    QCOMPARE(global->child(0)->text(0), QString("shared"));
+    QCOMPARE(global->child(0)->text(1), QString("42"));
+    auto* points = main->child(0);
+    QCOMPARE(points->text(0), QString("points"));
+    QCOMPARE(points->childCount(), 2);
+    QCOMPARE(points->child(1)->text(0), QString("[1]"));
+    auto coordinate = [](const QTreeWidgetItem* point) {
+        for (int i = 0; i < point->childCount(); ++i)
+        {
+            if (point->child(i)->text(0) == "x")
+            {
+                return point->child(i)->text(1);
+            }
+        }
+        return QString{};
+    };
+    QCOMPARE(coordinate(points->child(1)), QString("3"));
+    points->setExpanded(true);
+    points->child(1)->setExpanded(true);
+    blackboard->set("points", std::vector<MonitorTestPoint>{{1, 2}, {33, 4}});
+    auto current_points = [&] { return board->findItems("Main", Qt::MatchExactly).value(0)->child(0); };
+    QTRY_COMPARE(coordinate(current_points()->child(1)), QString("33"));
+    QVERIFY(current_points()->isExpanded());
+    QVERIFY(current_points()->child(1)->isExpanded());
+    monitor.clear();
+    QTRY_VERIFY(!monitor.needsDisconnect());
+}
+
+void MonitorTest::nodeReplacement_data()
+{
+    QTest::addColumn<QString>("xml_node");
+    QTest::addColumn<bool>("pre_tick_callback");
+    QTest::newRow("sync action") << QString("<Probe/>") << true;
+    QTest::newRow("stateful action") << QString("<Stateful/>") << true;
+    QTest::newRow("condition") << QString("<ConditionProbe/>") << true;
+    QTest::newRow("control") << QString("<Sequence><Probe/></Sequence>") << true;
+    QTest::newRow("decorator") << QString("<ForceSuccess><Probe/></ForceSuccess>") << true;
+    QTest::newRow("subtree") << QString("<SubTree ID='Worker'/>") << true;
+    QTest::newRow("threaded executor limitation") << QString("<Threaded/>") << false;
+}
+
+void MonitorTest::nodeReplacement()
+{
+    QFETCH(QString, xml_node);
+    QFETCH(bool, pre_tick_callback);
+    int calls = 0;
+    std::atomic_int threaded_calls = 0;
+    BT::BehaviorTreeFactory factory;
+    auto probe = [&calls](BT::TreeNode&) {
+        ++calls;
+        return NodeStatus::SUCCESS;
+    };
+    factory.registerSimpleAction("Probe", probe);
+    factory.registerSimpleCondition("ConditionProbe", probe);
+    factory.registerNodeType<ReplacementStatefulAction>("Stateful", &calls);
+    factory.registerNodeType<ReplacementThreadedAction>("Threaded", &threaded_calls);
+    factory.registerBehaviorTreeFromText(QStringLiteral(
+        "<root BTCPP_format='4'><BehaviorTree ID='Main'>%1</BehaviorTree>"
+        "<BehaviorTree ID='Worker'><Probe/></BehaviorTree></root>").arg(xml_node).toStdString());
+    auto tree = factory.createTree("Main");
+    auto [publisher, port] = startPublisher(tree);
+    SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+    monitor.show();
+    auto* nodes = monitor.findChild<QComboBox*>("monitorNode");
+    const int uid = tree.rootNode()->UID();
+    monitor.on_Connect();
+    QTRY_VERIFY(nodes->findData(uid) >= 0);
+    monitor.findChild<QTabWidget*>("monitorTools")->setCurrentIndex(1);
+    nodes->setCurrentIndex(nodes->findData(uid));
+    monitor.findChild<QComboBox*>("monitorHookMode")->setCurrentIndex(1);
+    auto* result = monitor.findChild<QComboBox*>("monitorHookResult");
+    result->setCurrentIndex(result->findData(QString("FAILURE")));
+    QTest::mouseClick(monitor.findChild<QPushButton*>("monitorSetHook"), Qt::LeftButton);
+    auto* hooks = monitor.findChild<QTreeWidget*>("monitorHooks");
+    QTRY_COMPARE(hooks->topLevelItemCount(), 1);
+    QCOMPARE(tree.tickWhileRunning(), pre_tick_callback ? NodeStatus::FAILURE : NodeStatus::SUCCESS);
+    QCOMPARE(calls, 0);
+    QCOMPARE(threaded_calls.load(), pre_tick_callback ? 0 : 1);
+    monitor.clear();
+    QTRY_VERIFY(!monitor.needsDisconnect());
 }
 
 void MonitorTest::largeRuntime()

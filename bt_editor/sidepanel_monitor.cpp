@@ -7,16 +7,20 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QIntValidator>
 #include <QJsonDocument>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVersionNumber>
 #include <QtEndian>
 
@@ -71,6 +75,53 @@ QByteArray hookPayload(int uid, int position, QJsonObject fields = {})
     return QJsonDocument(fields).toJson(QJsonDocument::Compact);
 }
 
+QByteArray hookTreeIdentity(const RuntimeTree& tree)
+{
+    QJsonArray forest;
+    for (const auto& subtree : tree.subtrees)
+    {
+        QJsonArray nodes;
+        for (const auto& node : subtree.tree.nodes())
+        {
+            QJsonArray children;
+            for (const auto index : node.children_index)
+            {
+                children.append(index);
+            }
+            QJsonArray ports;
+            for (const auto& [key, value] : node.ports_mapping)
+            {
+                ports.append(QJsonArray{key, value});
+            }
+            nodes.append(QJsonArray{node.model.registration_ID, node.instance_name,
+                                    static_cast<int>(node.model.type), children, ports});
+        }
+        forest.append(nodes);
+    }
+    const QJsonArray document{tree.subtrees.front().name, forest};
+    return QCryptographicHash::hash(QJsonDocument(document).toJson(QJsonDocument::Compact),
+                                    QCryptographicHash::Sha256).toHex();
+}
+
+bool validHookOptions(const QJsonObject& hook)
+{
+    const int mode = hook.value("mode").toInt(-1);
+    const auto status = hook.value("desired_status").toString();
+    return (mode == static_cast<int>(Hook::Mode::BREAKPOINT) ||
+            mode == static_cast<int>(Hook::Mode::REPLACE)) &&
+           (status == "SUCCESS" || status == "FAILURE" ||
+            (status == "SKIPPED" && mode == static_cast<int>(Hook::Mode::BREAKPOINT))) &&
+           hook.value("enabled").isBool() && hook.value("once").isBool();
+}
+
+QString blackboardItemPath(const QTreeWidgetItem* parent, QString key)
+{
+    // Keep an unambiguous path even when a Blackboard key contains slashes.
+    key.replace('~', QStringLiteral("~0"));
+    key.replace('/', QStringLiteral("~1"));
+    return (parent ? parent->data(0, Qt::UserRole).toString() : QString()) + '/' + key;
+}
+
 NodeStatus visualStatus(int wire_status)
 {
     // The publisher marks nodes that went idle with 10 + their last status.
@@ -110,9 +161,18 @@ SidepanelMonitor::SidepanelMonitor(QWidget* parent, const QString& address,
     : QFrame(parent), ui(std::make_unique<Ui::SidepanelMonitor>()), _context(1)
 {
     ui->setupUi(this);
-    ui->lineEdit_address->setText(address);
-    ui->lineEdit_publisher->setText(publisher_port);
-    ui->lineEdit_server->setText(server_port);
+    if (!address.isEmpty())
+    {
+        ui->lineEdit_address->setText(address);
+    }
+    if (!publisher_port.isEmpty())
+    {
+        ui->lineEdit_publisher->setText(publisher_port);
+    }
+    if (!server_port.isEmpty())
+    {
+        ui->lineEdit_server->setText(server_port);
+    }
     ui->lineEdit_publisher->setValidator(new QIntValidator(1, 65535, this));
     ui->lineEdit_server->setValidator(new QIntValidator(1, 65535, this));
     ui->labelCount->setWordWrap(true);
@@ -181,11 +241,18 @@ void SidepanelMonitor::setupMonitorControls()
     _result->addItem(tr("Failure"), "FAILURE");
     _once = new QCheckBox(tr("Remove after one hit"), debug);
     _once->setObjectName("monitorHookOnce");
+    _autozoom_breakpoint = new QCheckBox(tr("Zoom to breakpoint on hit"), debug);
+    _autozoom_breakpoint->setObjectName("monitorBreakpointAutozoom");
+    _autozoom_breakpoint->setChecked(QSettings().value("Monitor/autoZoomOnBreakpoint", true).toBool());
     form->addRow(tr("Node"), _node);
     form->addRow(tr("Phase"), _position);
     form->addRow(tr("Mode"), _mode);
     form->addRow(tr("Result"), _result);
     form->addRow(_once);
+    form->addRow(_autozoom_breakpoint);
+    connect(_autozoom_breakpoint, &QCheckBox::toggled, this, [](bool checked) {
+        QSettings().setValue("Monitor/autoZoomOnBreakpoint", checked);
+    });
     _allow_unversioned_post_hooks = new QCheckBox(tr("Executor supports after-tick hooks"), debug);
     _allow_unversioned_post_hooks->setToolTip(
         tr("Enable for BehaviorTree.CPP 4.10 or later when the executor omits its version."));
@@ -202,6 +269,16 @@ void SidepanelMonitor::setupMonitorControls()
     hook_buttons->addWidget(apply);
     hook_buttons->addWidget(remove);
     debug_layout->addLayout(hook_buttons);
+    auto* profile_buttons = new QHBoxLayout;
+    auto* save = new QPushButton(tr("Save hooks…"), debug);
+    save->setObjectName("monitorSaveHooks");
+    auto* load = new QPushButton(tr("Load hooks…"), debug);
+    load->setObjectName("monitorLoadHooks");
+    profile_buttons->addWidget(save);
+    profile_buttons->addWidget(load);
+    debug_layout->addLayout(profile_buttons);
+    connect(save, &QPushButton::clicked, this, &SidepanelMonitor::saveHookConfiguration);
+    connect(load, &QPushButton::clicked, this, &SidepanelMonitor::loadHookConfiguration);
 
     _hooks = new QTreeWidget(debug);
     _hooks->setObjectName("monitorHooks");
@@ -210,16 +287,30 @@ void SidepanelMonitor::setupMonitorControls()
     _hooks->setUniformRowHeights(true);
     debug_layout->addWidget(_hooks, 1);
 
-    _resume = new QPushButton(tr("Resume selected breakpoint"), debug);
+    auto* resume_buttons = new QHBoxLayout;
+    _resume = new QPushButton(tr("Continue"), debug);
     _resume->setObjectName("monitorResume");
-    _resume->setEnabled(false);
-    debug_layout->addWidget(_resume);
+    _resume->setToolTip(tr("Continue the paused breakpoint normally."));
+    _resume_success = new QPushButton(tr("Success"), debug);
+    _resume_success->setObjectName("monitorResumeSuccess");
+    _resume_success->setToolTip(tr("Resume the paused breakpoint with SUCCESS."));
+    _resume_failure = new QPushButton(tr("Failure"), debug);
+    _resume_failure->setObjectName("monitorResumeFailure");
+    _resume_failure->setToolTip(tr("Resume the paused breakpoint with FAILURE."));
+    for (auto* button : {_resume, _resume_success, _resume_failure})
+    {
+        button->setEnabled(false);
+        resume_buttons->addWidget(button);
+    }
+    debug_layout->addLayout(resume_buttons);
     _tools->addTab(debug, tr("Debug"));
     connect(apply, &QPushButton::clicked, this, &SidepanelMonitor::applyHook);
     connect(remove, &QPushButton::clicked, this, &SidepanelMonitor::removeSelectedHook);
-    connect(_resume, &QPushButton::clicked, this, &SidepanelMonitor::resumeHook);
+    connect(_resume, &QPushButton::clicked, this, [this] { resumeHook(QStringLiteral("SKIPPED")); });
+    connect(_resume_success, &QPushButton::clicked, this, [this] { resumeHook(QStringLiteral("SUCCESS")); });
+    connect(_resume_failure, &QPushButton::clicked, this, [this] { resumeHook(QStringLiteral("FAILURE")); });
     connect(_node, qOverload<int>(&QComboBox::activated), this, &SidepanelMonitor::focusSelectedNode);
-    connect(_hooks, &QTreeWidget::itemSelectionChanged, this, &SidepanelMonitor::selectHook);
+    connect(_hooks, &QTreeWidget::itemSelectionChanged, this, [this] { selectHook(); });
     connect(_mode, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int mode) {
         if (mode == static_cast<int>(Hook::Mode::REPLACE) && _result->currentIndex() == 0)
         {
@@ -438,6 +529,7 @@ void SidepanelMonitor::closeConnection(const QString& message)
     _wire_status.clear();
     _owned_hooks.clear();
     _paused_hooks.clear();
+    _resume_in_flight.reset();
     _early_notifications.clear();
     _node_labels.clear();
     _node->clear();
@@ -624,6 +716,13 @@ void SidepanelMonitor::processRequest()
             (request.type == GET_TRANSITIONS && _recording == Recording::Stopping))
         {
             finishRecording(message);
+        }
+        if (request.type == BREAKPOINT_UNLOCK && _resume_in_flight)
+        {
+            _early_notifications.erase(_resume_in_flight->first);
+            _resume_in_flight.reset();
+            updateResumeControls();
+            refreshHooks();
         }
         _info->setText(message);
         return;
@@ -927,26 +1026,53 @@ void SidepanelMonitor::displayBlackboard(const QByteArray& payload)
 
     QSet<QString> expanded;
     const bool first = _values->topLevelItemCount() == 0;
-    for (int i = 0; i < _values->topLevelItemCount(); ++i)
+    for (QTreeWidgetItemIterator it(_values); *it; ++it)
     {
-        auto* item = _values->topLevelItem(i);
-        if (item->isExpanded())
+        if ((*it)->isExpanded())
         {
-            expanded.insert(item->text(0));
+            expanded.insert((*it)->data(0, Qt::UserRole).toString());
         }
     }
     _values->clear();
+
+    struct PendingValue
+    {
+        QTreeWidgetItem* parent;
+        const Json* value;
+    };
+    std::vector<PendingValue> pending;
     for (const auto& [board, entries] : contents.items())
     {
         const auto name = QString::fromStdString(board);
         auto* group = new QTreeWidgetItem(_values, {name, {}});
-        for (const auto& [key, value] : entries.items())
+        const auto path = blackboardItemPath(nullptr, name);
+        group->setData(0, Qt::UserRole, path);
+        group->setExpanded(first || expanded.contains(path));
+        pending.push_back({group, &entries});
+    }
+    while (!pending.empty())
+    {
+        const auto [parent, values] = pending.back();
+        pending.pop_back();
+        for (const auto& [key, value] : values->items())
         {
+            const auto key_text = QString::fromStdString(key);
+            const auto label = values->is_array() ? QStringLiteral("[%1]").arg(key_text) : key_text;
+            const auto path = blackboardItemPath(parent, key_text);
+            if (value.is_array() || value.is_object())
+            {
+                const auto summary = value.is_array() ? tr("%n item(s)", nullptr, static_cast<int>(value.size())) :
+                                                        tr("%n field(s)", nullptr, static_cast<int>(value.size()));
+                auto* item = new QTreeWidgetItem(parent, {label, summary});
+                item->setData(0, Qt::UserRole, path);
+                item->setExpanded(expanded.contains(path));
+                pending.push_back({item, &value});
+                continue;
+            }
             const auto description = QString::fromStdString(value.dump());
-            auto* item = new QTreeWidgetItem(group, {QString::fromStdString(key), description});
+            auto* item = new QTreeWidgetItem(parent, {label, description});
             item->setToolTip(1, description.toHtmlEscaped());
         }
-        group->setExpanded(first || expanded.contains(name));
     }
 }
 
@@ -1047,8 +1173,7 @@ void SidepanelMonitor::renderHooks()
             _hooks->setCurrentItem(item);
         }
     }
-    auto* current = _hooks->currentItem();
-    _resume->setEnabled(current && current->data(0, Qt::UserRole + 1).toBool());
+    updateResumeControls();
 }
 
 void SidepanelMonitor::hitHook(int uid)
@@ -1076,31 +1201,53 @@ void SidepanelMonitor::hitHook(int uid)
         }
         return;
     }
+    if (_pending && _pending->type == BREAKPOINT_UNLOCK && _resume_in_flight == breakpoint)
+    {
+        _early_notifications.insert(uid);
+        return;
+    }
     if (!_paused_hooks.insert(*breakpoint).second)
     {
         return;
     }
     renderHooks();
     _tools->setCurrentIndex(1);
-    for (int index = 0; index < _hooks->topLevelItemCount(); ++index)
     {
-        auto* item = _hooks->topLevelItem(index);
-        if (item->data(0, Qt::UserRole).toInt() == uid &&
-            item->data(1, Qt::UserRole).toInt() == breakpoint->second)
+        const QSignalBlocker blocker(_hooks);
+        for (int index = 0; index < _hooks->topLevelItemCount(); ++index)
         {
-            _hooks->setCurrentItem(item);
-            break;
+            auto* item = _hooks->topLevelItem(index);
+            if (item->data(0, Qt::UserRole).toInt() == uid &&
+                item->data(1, Qt::UserRole).toInt() == breakpoint->second)
+            {
+                _hooks->setCurrentItem(item);
+                break;
+            }
         }
     }
-    const auto& location = _tree.nodes_by_uid.at(uid);
-    emit focusRuntimeNode(location.tree, location.index);
+    selectHook(false);
+    if (_autozoom_breakpoint->isChecked())
+    {
+        const auto& location = _tree.nodes_by_uid.at(uid);
+        emit zoomToBreakpoint(location.tree, location.index);
+    }
 }
 
-void SidepanelMonitor::selectHook()
+void SidepanelMonitor::updateResumeControls()
 {
     const auto key = selectedHook();
-    auto* item = _hooks->currentItem();
-    _resume->setEnabled(item && item->data(0, Qt::UserRole + 1).toBool());
+    const bool paused = _state == State::Connected && !_resume_in_flight && key &&
+                        _paused_hooks.count(*key) != 0;
+    for (auto* button : {_resume, _resume_success, _resume_failure})
+    {
+        button->setEnabled(paused);
+    }
+}
+
+void SidepanelMonitor::selectHook(bool focus)
+{
+    const auto key = selectedHook();
+    updateResumeControls();
     if (key)
     {
         _node->setCurrentIndex(_node->findData(key->first));
@@ -1119,7 +1266,10 @@ void SidepanelMonitor::selectHook()
                 break;
             }
         }
-        emit focusRuntimeNode(location.tree, location.index);
+        if (focus)
+        {
+            emit focusRuntimeNode(location.tree, location.index);
+        }
     }
 }
 
@@ -1132,6 +1282,11 @@ void SidepanelMonitor::applyHook()
         return;
     }
     const auto [uid, position] = *key;
+    if (_paused_hooks.count(*key))
+    {
+        _info->setText(tr("Resume the paused breakpoint before changing its hook."));
+        return;
+    }
     const auto* phase = qobject_cast<QStandardItemModel*>(_position->model())->item(position);
     if (!phase->isEnabled())
     {
@@ -1158,29 +1313,245 @@ void SidepanelMonitor::applyHook()
             return;
         }
     }
-    auto payload = hookPayload(uid, position, {
-        {"mode", mode}, {"enabled", true}, {"once", _once->isChecked()}, {"desired_status", desired}
-    });
-    enqueue(HOOK_INSERT, payload, [this, key, payload](const QByteArray&) {
-        _owned_hooks.insert(*key);
-        _paused_hooks.erase(*key);
-        for (int i = 0; i < _hook_snapshot.size(); ++i)
+    installHooks(QJsonArray{QJsonObject{
+        {"uid", uid}, {"position", position}, {"mode", mode}, {"enabled", true},
+        {"once", _once->isChecked()}, {"desired_status", desired}
+    }}, tr("Hook installed."));
+}
+
+void SidepanelMonitor::installHooks(const QJsonArray& commands, const QString& message)
+{
+    auto payload = QJsonDocument(commands).toJson(QJsonDocument::Compact);
+    if (payload.size() > MaxFrameBytes)
+    {
+        _info->setText(tr("The hook configuration exceeds the publisher message size limit."));
+        return;
+    }
+    enqueue(HOOK_INSERT, payload, [this, commands, message](const QByteArray&) {
+        std::set<int> early;
+        for (const auto& value : commands)
         {
-            const auto previous = _hook_snapshot.at(i).toObject();
-            if (previous.value("uid").toInt(-1) == key->first &&
-                previous.value("position").toInt(-1) == key->second)
+            const auto hook = value.toObject();
+            const HookKey key{hook.value("uid").toInt(), hook.value("position").toInt()};
+            _owned_hooks.insert(key);
+            _paused_hooks.erase(key);
+            for (int i = 0; i < _hook_snapshot.size(); ++i)
             {
-                _hook_snapshot.removeAt(i);
-                break;
+                const auto previous = _hook_snapshot.at(i).toObject();
+                if (previous.value("uid").toInt(-1) == key.first &&
+                    previous.value("position").toInt(-1) == key.second)
+                {
+                    _hook_snapshot.removeAt(i);
+                    break;
+                }
+            }
+            _hook_snapshot.append(hook);
+            if (_early_notifications.erase(key.first))
+            {
+                early.insert(key.first);
             }
         }
-        _hook_snapshot.append(QJsonDocument::fromJson(payload).object());
         renderHooks();
-        _info->setText(tr("Hook installed."));
-        if (_early_notifications.erase(key->first))
+        _info->setText(message);
+        for (const auto uid : early)
         {
-            hitHook(key->first);
+            hitHook(uid);
         }
+    });
+}
+
+void SidepanelMonitor::saveHookConfiguration()
+{
+    const auto session = _tree_id;
+    QFileDialog dialog(this, tr("Save hook configuration"), {}, tr("Workbench hooks (*.bthooks)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix("bthooks");
+    if (dialog.exec() != QDialog::Accepted || _state != State::Connected || _legacy || _tree_id != session)
+    {
+        return;
+    }
+    const auto path = dialog.selectedFiles().value(0);
+    if (path.isEmpty())
+    {
+        return;
+    }
+
+    enqueue(HOOKS_DUMP, {}, [this, path](const QByteArray& response) {
+        displayHooks(response);
+        std::map<QString, int> subtrees;
+        for (size_t i = 0; i < _tree.subtrees.size(); ++i)
+        {
+            subtrees.emplace(_tree.subtrees[i].name, static_cast<int>(i));
+        }
+        QJsonArray saved;
+        for (const auto& value : _hook_snapshot)
+        {
+            auto hook = value.toObject();
+            const auto location = _tree.nodes_by_uid.find(hook.take("uid").toInt(-1));
+            const int position = hook.value("position").toInt(-1);
+            if (location == _tree.nodes_by_uid.end() || position < 0 || position > 1 ||
+                !validHookOptions(hook))
+            {
+                _info->setText(tr("The executor returned a hook that Workbench cannot save."));
+                return;
+            }
+            hook.insert("tree", location->second.tree);
+            hook.insert("subtree", subtrees.at(location->second.tree));
+            hook.insert("index", location->second.index);
+            saved.append(hook);
+        }
+        const QJsonObject profile{
+            {"format", "bt-workbench-hooks"},
+            {"version", 1},
+            {"tree_signature", QString::fromLatin1(hookTreeIdentity(_tree))},
+            {"hooks", saved}
+        };
+        const auto bytes = QJsonDocument(profile).toJson(QJsonDocument::Indented);
+        if (bytes.size() > MaxFrameBytes)
+        {
+            _info->setText(tr("The hook configuration exceeds the publisher message size limit."));
+            return;
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        {
+            _info->setText(tr("Could not save hook configuration: %1").arg(file.errorString()));
+            return;
+        }
+        _info->setText(tr("Hook configuration saved."));
+    });
+}
+
+void SidepanelMonitor::loadHookConfiguration()
+{
+    const auto session = _tree_id;
+    const auto path = QFileDialog::getOpenFileName(this, tr("Load hook configuration"), {},
+                                                   tr("Workbench hooks (*.bthooks);;JSON files (*.json)"));
+    if (path.isEmpty() || _state != State::Connected || _legacy || _tree_id != session)
+    {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        _info->setText(tr("Could not open hook configuration: %1").arg(file.errorString()));
+        return;
+    }
+    if (file.size() > MaxFrameBytes)
+    {
+        _info->setText(tr("The hook configuration exceeds the publisher message size limit."));
+        return;
+    }
+    const auto bytes = file.read(MaxFrameBytes + 1);
+    if (bytes.size() > MaxFrameBytes)
+    {
+        _info->setText(tr("The hook configuration exceeds the publisher message size limit."));
+        return;
+    }
+    QJsonParseError error;
+    const auto profile = QJsonDocument::fromJson(bytes, &error).object();
+    const auto hooks = profile.value("hooks");
+    if (error.error != QJsonParseError::NoError || profile.value("format").toString() != "bt-workbench-hooks" ||
+        profile.value("version").toInt() != 1 || !hooks.isArray())
+    {
+        _info->setText(tr("Invalid Workbench hook configuration."));
+        return;
+    }
+    if (profile.value("tree_signature").toString().toLatin1() != hookTreeIdentity(_tree))
+    {
+        _info->setText(tr("This hook configuration describes a different runtime tree."));
+        return;
+    }
+
+    std::map<std::pair<QString, int>, int> resolved_nodes;
+    for (const auto& [uid, location] : _tree.nodes_by_uid)
+    {
+        resolved_nodes.emplace(std::pair{location.tree, location.index}, uid);
+    }
+    std::map<HookKey, QJsonObject> imported;
+    for (const auto& value : hooks.toArray())
+    {
+        auto hook = value.toObject();
+        const auto subtree = hook.take("subtree").toInt(-1);
+        if (subtree < 0 || static_cast<size_t>(subtree) >= _tree.subtrees.size())
+        {
+            _info->setText(tr("The configuration contains an invalid subtree."));
+            return;
+        }
+        const auto index = hook.take("index").toInt(-1);
+        const auto node = resolved_nodes.find({_tree.subtrees[subtree].name, index});
+        const auto position = hook.value("position").toInt(-1);
+        if (node == resolved_nodes.end() || position < 0 || position > 1 || !validHookOptions(hook))
+        {
+            _info->setText(tr("The configuration contains an invalid node or hook."));
+            return;
+        }
+        if (!qobject_cast<QStandardItemModel*>(_position->model())->item(position)->isEnabled())
+        {
+            _info->setText(tr("The executor's version does not confirm support for a saved hook phase."));
+            return;
+        }
+        const HookKey key{node->second, position};
+        // Only copy supported fields to the publisher, including the resolved UID.
+        QJsonObject command{
+            {"uid", key.first}, {"position", key.second}, {"mode", hook.value("mode")},
+            {"enabled", hook.value("enabled")}, {"once", hook.value("once")},
+            {"desired_status", hook.value("desired_status")}
+        };
+        if (!imported.emplace(key, std::move(command)).second)
+        {
+            _info->setText(tr("The configuration contains duplicate hooks."));
+            return;
+        }
+    }
+
+    enqueue(HOOKS_DUMP, {}, [this, imported = std::move(imported)](const QByteArray& response) {
+        if (_state != State::Connected)
+        {
+            return;
+        }
+        displayHooks(response);
+        std::map<HookKey, QJsonObject> merged;
+        for (const auto& value : _hook_snapshot)
+        {
+            const auto hook = value.toObject();
+            merged.emplace(HookKey{hook.value("uid").toInt(-1), hook.value("position").toInt(-1)}, hook);
+        }
+        QJsonArray changes;
+        for (const auto& [key, command] : imported)
+        {
+            const auto current = merged.find(key);
+            if (current != merged.end())
+            {
+                if (current->second == command)
+                {
+                    continue;
+                }
+                if (_paused_hooks.count(key) || !_owned_hooks.count(key))
+                {
+                    _info->setText(tr("The configuration conflicts with a paused or externally installed hook."));
+                    return;
+                }
+            }
+            merged.insert_or_assign(key, command);
+            changes.append(command);
+        }
+        for (const auto& [key, command] : imported)
+        {
+            const auto other = merged.find({key.first, 1 - key.second});
+            if (other != merged.end() && (command.value("mode").toInt() == static_cast<int>(Hook::Mode::BREAKPOINT) ||
+                other->second.value("mode").toInt() == static_cast<int>(Hook::Mode::BREAKPOINT)))
+            {
+                _info->setText(tr("A saved breakpoint conflicts with a hook at the node's other phase."));
+                return;
+            }
+        }
+        if (changes.isEmpty())
+        {
+            _info->setText(tr("The saved hook configuration is already in effect."));
+            return;
+        }
+        installHooks(changes, tr("Hook configuration loaded."));
     });
 }
 
@@ -1200,20 +1571,27 @@ void SidepanelMonitor::removeSelectedHook()
     });
 }
 
-void SidepanelMonitor::resumeHook()
+void SidepanelMonitor::resumeHook(const QString& result)
 {
     const auto key = selectedHook();
-    if (!key)
+    if (_state != State::Connected || _resume_in_flight || !key || !_paused_hooks.count(*key))
     {
         return;
     }
     auto payload = hookPayload(key->first, key->second, {
-        {"desired_status", _result->currentData().toString()}, {"remove_when_done", _once->isChecked()}
+        {"desired_status", result}, {"remove_when_done", _once->isChecked()}
     });
+    _resume_in_flight = key;
+    updateResumeControls();
     enqueue(BREAKPOINT_UNLOCK, payload, [this, key](const QByteArray&) {
+        _resume_in_flight.reset();
         _paused_hooks.erase(*key);
         renderHooks();
         _info->setText(tr("Breakpoint resumed."));
+        if (_early_notifications.erase(key->first))
+        {
+            hitHook(key->first);
+        }
     });
 }
 

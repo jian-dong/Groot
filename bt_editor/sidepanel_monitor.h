@@ -54,6 +54,7 @@ signals:
                          const std::vector<std::pair<int, NodeStatus>>& node_status);
     void addNewModel(const NodeModel& new_model);
     void focusRuntimeNode(const QString& tree, int index);
+    void zoomToBreakpoint(const QString& tree, int index);
 
 private:
     using RequestType = BT::Monitor::RequestType;
@@ -95,10 +96,14 @@ private:
     void renderHooks();
     void hitHook(int uid);
     void applyHook();
+    void installHooks(const QJsonArray& commands, const QString& message);
+    void saveHookConfiguration();
+    void loadHookConfiguration();
     void removeSelectedHook();
-    void resumeHook();
+    void resumeHook(const QString& result);
+    void updateResumeControls();
     void focusSelectedNode();
-    void selectHook();
+    void selectHook(bool focus = true);
     std::optional<HookKey> selectedNodeHook() const;
     std::optional<HookKey> selectedHook() const;
 
@@ -119,9 +124,12 @@ private:
     QComboBox* _mode = nullptr;
     QComboBox* _result = nullptr;
     QCheckBox* _once = nullptr;
+    QCheckBox* _autozoom_breakpoint = nullptr;
     QCheckBox* _allow_unversioned_post_hooks = nullptr;
     QTreeWidget* _hooks = nullptr;
     QPushButton* _resume = nullptr;
+    QPushButton* _resume_success = nullptr;
+    QPushButton* _resume_failure = nullptr;
     QPushButton* _record_button = nullptr;
     QLabel* _info = nullptr;
     QTimer* _timer = nullptr;
@@ -156,6 +164,7 @@ private:
     std::map<int, QString> _node_labels;
     std::set<HookKey> _owned_hooks;
     std::set<HookKey> _paused_hooks;
+    std::optional<HookKey> _resume_in_flight;
     std::set<int> _early_notifications;
 
     Recording _recording = Recording::Inactive;

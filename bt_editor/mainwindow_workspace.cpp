@@ -394,6 +394,28 @@ void MainWindow::focusRuntimeNode(const QString& tree, int index)
     }
 }
 
+void MainWindow::zoomToBreakpoint(const QString& tree, int index)
+{
+    const auto runtime = _runtime_trees.find(tree);
+    auto* tab = getTabByName(tree);
+    if (!tab || runtime == _runtime_trees.end() || index < 0 ||
+        static_cast<size_t>(index) >= runtime->second.nodesCount())
+    {
+        return;
+    }
+    if (auto* node = runtime->second.node(index)->graphic_node)
+    {
+        onSubtreeSelected(tree);
+        auto* view = tab->view();
+        const auto zoom = view->transform().m11();
+        if (zoom > 0 && zoom < 0.8)
+        {
+            view->scale(0.8 / zoom, 0.8 / zoom);
+        }
+        view->centerOn(&node->nodeGraphicsObject());
+    }
+}
+
 void MainWindow::loadTreeFileAsync(const QString& path)
 {
     const auto revision = ++_project_open_revision;

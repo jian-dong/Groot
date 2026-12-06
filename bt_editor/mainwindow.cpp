@@ -229,6 +229,7 @@ MainWindow::MainWindow(GraphicMode initial_mode,
             this, createSingleTabBehaviorTree );
     connect(_monitor_widget, &SidepanelMonitor::treeReset, this, &MainWindow::resetRuntimeTabs);
     connect(_monitor_widget, &SidepanelMonitor::focusRuntimeNode, this, &MainWindow::focusRuntimeNode);
+    connect(_monitor_widget, &SidepanelMonitor::zoomToBreakpoint, this, &MainWindow::zoomToBreakpoint);
 #endif
 
     ui->tabWidget->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
