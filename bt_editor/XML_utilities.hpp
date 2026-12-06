@@ -2,6 +2,8 @@
 #define XMLPARSERS_HPP
 
 #include <QDomDocument>
+#include <QMap>
+#include <QStringList>
 #include "bt_editor_base.h"
 
 #include <nodes/Node>
@@ -10,14 +12,20 @@
 #include <nodes/DataModelRegistry>
 
 
-NodeModels ReadTreeNodesModel(const QDomElement& root);
+NodeModels ReadTreeNodesModel(const QDomElement& root, const NodeModels& knownModels = {});
 
 void RecursivelyCreateXml(const QtNodes::FlowScene &scene,
                           QDomDocument& doc,
                           QDomElement& parent_element,
-                          const QtNodes::Node* node, bool format4);
+                          const QtNodes::Node* node, bool format4,
+                          bool explicitTags = false, bool omitEmptyPorts = false);
 
-void VerifyXml4(const QDomDocument& doc, const NodeModels& models);
+QMap<QString, QStringList> AnalyzeSubtreeReferences(const QDomDocument& doc);
+
+QString NodeAttributeWarning(const NodeModel& model, const QString& name, const QString& value);
+bool IsScriptAttribute(const QString& name);
+void VerifyXml4(const QDomDocument& doc, const NodeModels& models, bool allowEditableErrors = false,
+                bool validatePorts = true, bool validateHierarchy = true);
 
 NodeModel buildTreeNodeModelFromXML(const QDomElement &node);
 

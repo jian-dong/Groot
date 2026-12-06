@@ -23,6 +23,8 @@ using QtNodes::NodeData;
 using QtNodes::NodeDataType;
 using QtNodes::NodeDataModel;
 
+class QMenu;
+
 class BehaviorTreeDataModel : public NodeDataModel
 {
     Q_OBJECT
@@ -74,6 +76,9 @@ public:
 
     void setPortMapping(const QString& port_name, const QString& value);
 
+    void addAttributeActions(QMenu* menu);
+    void setPortValidationEnabled(bool enabled);
+
     int UID() const { return _uid; }
 
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -104,11 +109,16 @@ protected:
 private:
     const NodeModel _model;
     PortsMapping _extra_port_mapping;
+    std::map<QString, QLabel*> _extra_port_rows;
+    bool _validate_ports = true;
     std::set<QString> _explicit_ports;
     QString _instance_name;
     QSvgRenderer* _icon_renderer;
 
     void readStyle();
+    void editScripts(QWidget* parent);
+    void refreshExtraPortRow(const QString& name);
+    void removeExtraMapping(const QString& name);
     QString _style_icon;
     QColor  _style_caption_color;
     QString  _style_caption_alias;

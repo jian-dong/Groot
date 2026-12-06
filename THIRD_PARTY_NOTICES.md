@@ -2,6 +2,8 @@
 
 The Workbench source inherits the MIT license of Groot. The attribution and full upstream grant from the Groot README are in [LICENSE](LICENSE). Dependencies and inherited assets retain their own notices.
 
+The Workbench's Groot2 feature comparison uses the vendor's public documentation. Editor, debugger and replay additions are implemented in the Workbench on the existing Qt editor and public BehaviorTree.CPP interfaces.
+
 | Component | Role | License or notice |
 | --- | --- | --- |
 | Groot 1, checkout `70973d0` | Original editor, controls, resources and fixtures | MIT, Copyright 2018–2019 FUNDACIO EURECAT. The upstream README and ROS package metadata at `70973d0` record the original license. The historical `bt_editor/package.xml.disabled` belongs to an older package and is outside the release archive. |

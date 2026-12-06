@@ -78,7 +78,7 @@ main(int argc, char *argv[])
         std::cerr << "Provide one input file." << std::endl;
         return 1;
     }
-    const auto path = parser.isSet(file_option) ? parser.value(file_option) : paths.value(0);
+    auto path = parser.isSet(file_option) ? parser.value(file_option) : paths.value(0);
 
     if( parser.isSet(test_option) )
     {
@@ -138,6 +138,7 @@ main(int argc, char *argv[])
                 return 0;
             }
             mode = dialog.getGraphicMode();
+            path = dialog.selectedPath();
         }
 
 #ifndef ZMQ_FOUND

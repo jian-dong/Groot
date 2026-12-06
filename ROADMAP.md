@@ -14,6 +14,7 @@
 - [x] Verify multi-file editing, search, XML preview, side-by-side inspection, undo and redo.
 - [x] Verify live discovery, status, Blackboards, recording, reconnection, and debugger state transitions with actual loopback publishers.
 - [x] Verify binary, legacy and SQLite replay, including filtering, variable speed, running time and per-status counts.
+- [x] Verify include editing, per-file saves, XML preferences, hierarchy and port diagnostics, themes, shortcuts and graph image export.
 - [x] Verify saved debugger hooks, quick breakpoint responses, structured Blackboard entries, and the independent replay timeline and JSON export.
 
 ## Distribution

@@ -273,7 +273,10 @@ void SidepanelEditor::on_buttonUpload_clicked()
             node.setAttribute("ID", ID.toStdString().c_str());
             for(const auto& port_it: model.ports)
             {
-                node.appendChild(writePortModel(port_it.first, port_it.second, doc));
+                if (!port_it.second.inferred_subtree_remapping)
+                {
+                    node.appendChild(writePortModel(port_it.first, port_it.second, doc));
+                }
             }
         }
         root_models.appendChild(node);

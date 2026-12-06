@@ -18,6 +18,18 @@ A local post-processing check on the REA packet fields matched 35 request/reply 
 
 A separate fixture linked to the public 4.7.2 tag ticked its own tree on a loopback-only container while an installed Workbench opened the monitor through `--autoconnect`. The fixture then produced a FileLogger2 log that the Workbench opened through its replay entry point. REA returned 79 payload-bearing frames. The capture contains the definition for `EarlierRuntime` and protocol-2 `T`, `S`, and `B` replies from port 47600. Evidence `ev_f8244e31d910c30fbfc65a27d82a79cbfbe0cf533283216fba4cdd654552602b` refers to capture digest `7964190d59e77ddf0f565dd4489c4dba65235c490861722f62deaff9fe4f69eb`.
 
+## Public workflow verification
+
+REA 7.0.0 used `capture_process_scenario` to run a network-disabled Linux container with Qt 6.4.2 and this Workbench build. The runner invoked `bt-workbench --file greenhouse.btproj --output-svg greenhouse-delivery.svg` and observed exit code 0 and a new 91,857-byte SVG. The run used an include-only project entry and two XML files.
+
+| Item | Identifier |
+| --- | --- |
+| Workbench SHA-256 | `b24ddeb41939b7e50091cf774feca10e62482c2f52794eac359a35328883cb09` |
+| SVG SHA-256 | `8e56017fad702b39e8db6a3467703653d19e49fa36ed54ad402f93f77e3b2fd1` |
+| REA evidence | `ev_3352abbf8a504645b0e4cabb2c7472cb7f9e7dc3f5c16447958b28e17015b5a8` |
+
+The capture covers terminal output and a before/after snapshot of the SVG. The X11 recording and the Qt integration tests cover the interactive workflows. The recording uses a stock BehaviorTree.CPP 4.11.1 publisher and a FileLogger2 log from the same greenhouse example.
+
 ## Compatibility and scale
 
 `btcpp4_test` exports an edited tree and loads it through a real `BehaviorTreeFactory`. Two subtree instances remap a shared blackboard value, and the final independently executed tree verifies the result and order. The test also checks that invalid XML leaves the active document intact. `workspace_test` verifies that a multi-file save changes only the relevant project file, detects concurrent disk edits and include cycles, and loads and exports a 1,232-node scene. `replay_test` covers legacy logs, genuine FileLogger2 and SQLite logs, and a 1,024-node replay with 262,144 events.

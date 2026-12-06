@@ -6,6 +6,7 @@
 #include <QRegularExpressionValidator>
 #include <QSettings>
 #include <QModelIndexList>
+#include <QSignalBlocker>
 
 CustomNodeDialog::CustomNodeDialog(const NodeModels &models,
                                    QString to_edit,
@@ -44,7 +45,10 @@ CustomNodeDialog::CustomNodeDialog(const NodeModels &models,
                 int row = ui->tableWidget->rowCount();
                 ui->tableWidget->setRowCount(row+1);
 
-                ui->tableWidget->setItem(row,0, new QTableWidgetItem(port_it.first) );
+                auto* name_item = new QTableWidgetItem(port_it.first);
+                name_item->setData(Qt::UserRole, port_it.second.type_name);
+                name_item->setData(Qt::UserRole + 1, port_it.second.inferred_subtree_remapping);
+                ui->tableWidget->setItem(row, 0, name_item);
                 QComboBox* combo_direction = new QComboBox;
                 combo_direction->addItem("Input");
                 combo_direction->addItem("Output");
@@ -117,7 +121,8 @@ NodeModel CustomNodeDialog::getTreeNodeModel() const
     for (int row=0; row < ui->tableWidget->rowCount(); row++ )
     {
         PortModel port_model;
-        const QString key       = ui->tableWidget->item(row,0)->text();
+        const auto* name_item = ui->tableWidget->item(row, 0);
+        const QString key = name_item->text();
 
         auto combo = static_cast<QComboBox*>(ui->tableWidget->cellWidget(row,1));
 
@@ -125,6 +130,8 @@ NodeModel CustomNodeDialog::getTreeNodeModel() const
                                             ui->tableWidget->item(row,1)->text();
 
         port_model.direction = BT::convertFromString<PortDirection>(direction.toStdString());
+        port_model.type_name = name_item->data(Qt::UserRole).toString();
+        port_model.inferred_subtree_remapping = name_item->data(Qt::UserRole + 1).toBool();
         port_model.default_value =  ui->tableWidget->item(row,2)->text();
         port_model.description   =  ui->tableWidget->item(row,3)->text();
         ports.insert( {key, port_model} );
@@ -135,81 +142,79 @@ NodeModel CustomNodeDialog::getTreeNodeModel() const
 
 void CustomNodeDialog::checkValid()
 {
-    bool valid = false;
+    const QSignalBlocker table_blocker(ui->tableWidget);
+    std::map<QString, int> port_counts;
+    for (int row = 0; row < ui->tableWidget->rowCount(); ++row)
+    {
+        if (const auto* item = ui->tableWidget->item(row, 0))
+        {
+            ++port_counts[item->text()];
+        }
+    }
+
+    QString port_error;
+    for (int row = 0; row < ui->tableWidget->rowCount(); ++row)
+    {
+        auto* item = ui->tableWidget->item(row, 0);
+        const auto key = item ? item->text() : QString();
+        const bool legacy_remapping = ui->comboBox->currentText() == "SubTree" &&
+                                      key == "__shared_blackboard";
+        QString error;
+        if (key.isEmpty())
+        {
+            error = tr("Name this port.");
+        }
+        else if (BT::IsReservedAttribute(key.toStdString()))
+        {
+            error = tr("The XML attribute '%1' is reserved. Choose another port name.").arg(key);
+        }
+        else if (!legacy_remapping && !BT::IsAllowedPortName(key.toStdString()))
+        {
+            error = tr("Port names must start with a letter and use valid XML name characters.");
+        }
+        else if (port_counts[key] > 1)
+        {
+            error = tr("Another port is already named '%1'.").arg(key);
+        }
+        if (item)
+        {
+            item->setToolTip(error);
+            item->setBackground(error.isEmpty() ? QBrush{} : QBrush(QColor("#ffd6d9")));
+            item->setForeground(error.isEmpty() ? QBrush{} : QBrush(QColor("#791a23")));
+        }
+        if (port_error.isEmpty() && !error.isEmpty())
+        {
+            port_error = error;
+        }
+    }
+
+    QString error;
     auto name = ui->lineEdit->text();
-    int pos;
+    int pos = 0;
 
     if( name.toLower() == "root" )
     {
-        ui->labelWarning->setText("The name 'root' is forbidden");
+        error = tr("The name 'root' is reserved.");
     }
     else if( name.isEmpty() )
     {
-        ui->labelWarning->setText("The name cannot be empty");
+        error = tr("Name this node model.");
     }
     else if( _validator->validate(name, pos) != QValidator::Acceptable)
     {
-        ui->labelWarning->setText("Invalid name: use only letters, digits and underscores");
+        error = tr("Use letters, digits, or underscores in the node model name.");
     }
     else if( _models.count( name ) > 0 && !_editing )
     {
-        ui->labelWarning->setText("Another Node has the same name");
+        error = tr("Another node model has the same name.");
     }
-    else {
-
-        bool empty_param_name = false;
-        bool invalid_param_name = false;
-        bool reselved_param_name = false;
-        std::set<QString> param_names;
-        for (int row=0; row < ui->tableWidget->rowCount(); row++ )
-        {
-            auto param_name = ui->tableWidget->item(row,0)->text();
-            if(param_name.isEmpty())
-            {
-                empty_param_name = true;
-            }
-            else if( _validator->validate(param_name, pos) != QValidator::Acceptable)
-            {
-                invalid_param_name = true;
-            }
-            else if( param_name == "ID" || param_name == "name" )
-            {
-                reselved_param_name = true;
-            }
-            else{
-                param_names.insert(param_name);
-            }
-        }
-        if( empty_param_name )
-        {
-           ui->labelWarning->setText("Empty NodeParameter key");
-        }
-        else if( invalid_param_name )
-        {
-            ui->labelWarning->setText("Invalid key: use only letters, digits and underscores.");
-        }
-        else if( reselved_param_name )
-        {
-            ui->labelWarning->setText("Reserved port key: the words \"name\" and \"ID\" should not be used.");
-        }
-        else if( param_names.size() < ui->tableWidget->rowCount() )
-        {
-           ui->labelWarning->setText("Duplicated NodeParameter key");
-        }
-        else if( param_names.size() == ui->tableWidget->rowCount() )
-        {
-            valid = true;
-        }
-    }
-    if(valid)
+    else
     {
-        ui->labelWarning->setText("OK");
-        ui->labelWarning->setStyleSheet("color: rgb(78, 154, 6)");
+        error = port_error;
     }
-    else{
-        ui->labelWarning->setStyleSheet("color: rgb(204, 0, 0)");
-    }
-    ui->buttonBox->button( QDialogButtonBox::Ok )->setEnabled( valid );
+    ui->labelWarning->setText(error);
+    ui->labelWarning->setStyleSheet("color: rgb(204, 0, 0)");
+    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(error.isEmpty());
 }
 
 void CustomNodeDialog::closeEvent(QCloseEvent *)

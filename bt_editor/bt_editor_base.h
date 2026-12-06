@@ -25,6 +25,7 @@ struct PortModel
     PortDirection direction;
     QString description;
     QString default_value;
+    bool inferred_subtree_remapping = false;
 
     PortModel& operator = (const BT::PortInfo& src);
 };

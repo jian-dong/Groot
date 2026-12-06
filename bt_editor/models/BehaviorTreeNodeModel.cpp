@@ -1,5 +1,8 @@
 #include "BehaviorTreeNodeModel.hpp"
+#include "bt_editor/XML_utilities.hpp"
 #include <QBoxLayout>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QSizePolicy>
 #include <QLineEdit>
@@ -9,11 +12,15 @@
 #include <QFont>
 #include <QApplication>
 #include <QJsonDocument>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QTabWidget>
 
 const int MARGIN = 10;
 const int DEFAULT_LINE_WIDTH  = 100;
 const int DEFAULT_FIELD_WIDTH = 50;
 const int DEFAULT_LABEL_WIDTH = 50;
+const QString INVALID_ATTRIBUTE_STYLE = "color: #ffe2e6; background: #8d2536; padding: 2px;";
 
 BehaviorTreeDataModel::BehaviorTreeDataModel(const NodeModel &model):
     _params_widget(nullptr),
@@ -130,8 +137,13 @@ BehaviorTreeDataModel::BehaviorTreeDataModel(const NodeModel &model):
                     { emit this->portValueDoubleChicked(nullptr); });
 
             QLabel* form_label  =  new QLabel( label, _params_widget );
-            form_label->setStyleSheet("QToolTip {color: black;}");
-            form_label->setToolTip( description );
+            form_label->setProperty("portDescription", description);
+            const auto warning = NodeAttributeWarning(model, port_it.first, {});
+            if (!warning.isEmpty())
+            {
+                form_label->setStyleSheet(INVALID_ATTRIBUTE_STYLE);
+            }
+            form_label->setToolTip(warning.isEmpty() ? description : warning);
 
             form_field->setMinimumWidth(DEFAULT_FIELD_WIDTH);
 
@@ -427,6 +439,11 @@ void BehaviorTreeDataModel::restore(const QJsonObject &modelJson)
 
     _explicit_ports.clear();
     _extra_port_mapping.clear();
+    for (const auto& [key, row] : _extra_port_rows)
+    {
+        _form_layout->removeRow(row);
+    }
+    _extra_port_rows.clear();
     auto ports = modelJson["ports"].toObject();
     for (auto it = ports.constBegin(); it != ports.constEnd(); ++it)
     {
@@ -476,6 +493,218 @@ void BehaviorTreeDataModel::setPortMapping(const QString &port_name, const QStri
     }
     else{
         _extra_port_mapping[port_name] = value;
+        refreshExtraPortRow(port_name);
+    }
+}
+
+void BehaviorTreeDataModel::refreshExtraPortRow(const QString& name)
+{
+    const auto value = _extra_port_mapping.find(name);
+    const auto row = _extra_port_rows.find(name);
+    const bool is_script = IsScriptAttribute(name);
+    const auto warning = value != _extra_port_mapping.end() && (is_script || _validate_ports)
+                             ? NodeAttributeWarning(_model, name, value->second) : QString();
+    if (value == _extra_port_mapping.end() || (!is_script && warning.isEmpty()))
+    {
+        if (row != _extra_port_rows.end())
+        {
+            _form_layout->removeRow(row->second);
+            _extra_port_rows.erase(row);
+        }
+        return;
+    }
+    auto* label = (row == _extra_port_rows.end()) ? new QLabel(_params_widget) : row->second;
+    label->setTextFormat(Qt::PlainText);
+    const auto display = value->second.simplified();
+    label->setText(display.size() > 45 ? display.left(44) + QChar(0x2026) : display);
+    label->setToolTip(warning.isEmpty() ? value->second : warning);
+    label->setStyleSheet(warning.isEmpty()
+                             ? "color: #e8edf5; background: #455369; padding: 2px;"
+                             : INVALID_ATTRIBUTE_STYLE);
+    if (row == _extra_port_rows.end())
+    {
+        _form_layout->addRow(name, label);
+        _extra_port_rows.emplace(name, label);
+    }
+    if (auto* title = _form_layout->labelForField(label))
+    {
+        title->setToolTip(label->toolTip());
+        title->setStyleSheet(warning.isEmpty() ? QString() : INVALID_ATTRIBUTE_STYLE);
+    }
+}
+
+void BehaviorTreeDataModel::setPortValidationEnabled(bool enabled)
+{
+    if (_validate_ports == enabled)
+    {
+        return;
+    }
+    _validate_ports = enabled;
+    for (const auto& [name, field] : _ports_widgets)
+    {
+        const auto warning = enabled ? NodeAttributeWarning(_model, name, {}) : QString();
+        if (auto* title = _form_layout->labelForField(field))
+        {
+            title->setStyleSheet(warning.isEmpty() ? QString() : INVALID_ATTRIBUTE_STYLE);
+            title->setToolTip(warning.isEmpty() ? title->property("portDescription").toString() : warning);
+        }
+    }
+    for (const auto& [name, _] : _extra_port_mapping)
+    {
+        refreshExtraPortRow(name);
+    }
+    updateNodeSize();
+}
+
+void BehaviorTreeDataModel::removeExtraMapping(const QString& name)
+{
+    _extra_port_mapping.erase(name);
+    _explicit_ports.erase(name);
+    refreshExtraPortRow(name);
+}
+
+void BehaviorTreeDataModel::addAttributeActions(QMenu* menu)
+{
+    if (registrationName() == "Root")
+    {
+        return;
+    }
+    connect(menu->addAction(tr("Edit node scripts…")), &QAction::triggered, this,
+            [this, parent = menu->parentWidget()] { editScripts(parent); });
+    if (!_validate_ports)
+    {
+        return;
+    }
+
+    QMenu* repairs = nullptr;
+    for (const auto& [name, value] : _extra_port_mapping)
+    {
+        if (IsScriptAttribute(name) || NodeAttributeWarning(_model, name, value).isEmpty())
+        {
+            continue;
+        }
+        if (!repairs)
+        {
+            repairs = menu->addMenu(tr("Fix unknown ports"));
+        }
+        auto* port = repairs->addMenu(name);
+        for (const auto& [replacement, widget] : _ports_widgets)
+        {
+            if (_explicit_ports.count(replacement) != 0 || !BT::IsAllowedPortName(replacement.toStdString()))
+            {
+                continue;
+            }
+            connect(port->addAction(tr("Use '%1'").arg(replacement)), &QAction::triggered, this,
+                    [this, name, replacement, value] {
+                removeExtraMapping(name);
+                setPortMapping(replacement, value);
+                updateNodeSize();
+                emit parameterUpdated(replacement, nullptr);
+            });
+        }
+        connect(port->addAction(tr("Remove mapping")), &QAction::triggered, this, [this, name] {
+            removeExtraMapping(name);
+            updateNodeSize();
+            emit parameterUpdated(name, nullptr);
+        });
+    }
+}
+
+void BehaviorTreeDataModel::editScripts(QWidget* parent)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(tr("Scripts for %1").arg(instanceName()));
+    dialog.resize(640, 455);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* tabs = new QTabWidget(&dialog);
+    layout->addWidget(tabs);
+
+    struct ScriptField
+    {
+        QString key;
+        QPlainTextEdit* input;
+        int tab;
+    };
+    std::vector<ScriptField> fields;
+    auto addTab = [&](const QString& name, const auto& keys) {
+        auto* tab = new QWidget(tabs);
+        auto* form = new QFormLayout(tab);
+        const auto tab_index = tabs->addTab(tab, name);
+        for (const auto& key : keys)
+        {
+            const auto attribute = QString::fromStdString(key);
+            auto* field = new QPlainTextEdit(tab);
+            field->setObjectName("nodeScript" + attribute);
+            field->setFixedHeight(52);
+            if (auto value = _extra_port_mapping.find(attribute); value != _extra_port_mapping.end())
+            {
+                field->setPlainText(value->second);
+            }
+            fields.push_back({attribute, field, tab_index});
+            form->addRow(attribute, field);
+        }
+    };
+    addTab(tr("Before execution"), BT::PreCondNames);
+    addTab(tr("After execution"), BT::PostCondNames);
+
+    auto* error = new QLabel(&dialog);
+    error->setObjectName("nodeScriptError");
+    error->setTextFormat(Qt::PlainText);
+    error->setWordWrap(true);
+    error->setStyleSheet("color: #c23040;");
+    error->hide();
+    layout->addWidget(error);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        for (const auto& [key, field, tab] : fields)
+        {
+            const auto script = field->toPlainText();
+            if (script.trimmed().isEmpty())
+            {
+                continue;
+            }
+            const auto warning = NodeAttributeWarning(_model, key, script);
+            if (!warning.isEmpty())
+            {
+                error->setText(warning);
+                error->show();
+                tabs->setCurrentIndex(tab);
+                field->setFocus();
+                return;
+            }
+        }
+        dialog.accept();
+    });
+
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    bool changed = false;
+    for (const auto& [key, field, tab] : fields)
+    {
+        const auto value = field->toPlainText();
+        const auto existing = _extra_port_mapping.find(key);
+        if (value.trimmed().isEmpty())
+        {
+            if (existing != _extra_port_mapping.end())
+            {
+                removeExtraMapping(key);
+                changed = true;
+            }
+        }
+        else if (existing == _extra_port_mapping.end() || existing->second != value)
+        {
+            setPortMapping(key, value);
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        updateNodeSize();
+        emit parameterUpdated(tr("Node scripts"), nullptr);
     }
 }
 

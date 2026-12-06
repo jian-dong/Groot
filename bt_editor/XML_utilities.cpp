@@ -3,10 +3,13 @@
 
 #include "models/SubtreeNodeModel.hpp"
 #include <behaviortree_cpp/basic_types.h>
+#include <behaviortree_cpp/scripting/script_parser.hpp>
 #include <behaviortree_cpp/xml_parsing.h>
 #include <QMessageBox>
 #include <QtDebug>
 #include <QLineEdit>
+#include <QSet>
+#include <algorithm>
 #include <unordered_map>
 
 using namespace QtNodes;
@@ -81,10 +84,11 @@ NodeModel buildTreeNodeModelFromXML(const QDomElement& node)
 
 //------------------------------------------------------------------
 
-NodeModels ReadTreeNodesModel(const QDomElement &root)
+NodeModels ReadTreeNodesModel(const QDomElement& root, const NodeModels& knownModels)
 {
     NodeModels models;
-    using QtNodes::DataModelRegistry;
+    std::set<QString> declared_models;
+    const bool format4 = root.attribute("BTCPP_format") == "4";
 
     auto model_root = root.firstChildElement("TreeNodesModel");
 
@@ -97,42 +101,78 @@ NodeModels ReadTreeNodesModel(const QDomElement &root)
             auto model = buildTreeNodeModelFromXML(node);
             if (model.type != NodeType::UNDEFINED && !model.registration_ID.isEmpty())
             {
+                declared_models.insert(model.registration_ID);
                 models.emplace(model.registration_ID, std::move(model));
             }
         }
     }
 
-    std::function<void(QDomElement)> recursiveStep;
-    recursiveStep = [&](QDomElement node)
+    std::vector<QDomElement> pending;
+    for (auto tree = root.lastChildElement("BehaviorTree"); !tree.isNull();
+         tree = tree.previousSiblingElement("BehaviorTree"))
     {
-        auto model = buildTreeNodeModelFromXML(node);
-        if (model.type != NodeType::UNDEFINED && !model.registration_ID.isEmpty())
+        auto node = tree.firstChildElement();
+        if (node.tagName() == "Root")
         {
-            auto [entry, inserted] = models.try_emplace(model.registration_ID, model);
-            if (!inserted && entry->second.type == model.type)
+            node = node.firstChildElement();
+        }
+        if (!node.isNull())
+        {
+            pending.push_back(node);
+        }
+    }
+    while (!pending.empty())
+    {
+        const auto node = pending.back();
+        pending.pop_back();
+        for (auto child = node.lastChildElement(); !child.isNull(); child = child.previousSiblingElement())
+        {
+            pending.push_back(child);
+        }
+        auto model = buildTreeNodeModelFromXML(node);
+        if (model.type == NodeType::UNDEFINED)
+        {
+            if (const auto known = knownModels.find(node.tagName()); known != knownModels.end())
             {
-                entry->second.ports.insert(model.ports.begin(), model.ports.end());
+                models.try_emplace(known->first, known->second);
+            }
+            continue;
+        }
+        if (model.registration_ID.isEmpty())
+        {
+            continue;
+        }
+        const bool subtree4 = format4 && model.type == NodeType::SUBTREE;
+        const auto known = knownModels.find(model.registration_ID);
+        if (format4 && !subtree4 && known != knownModels.end())
+        {
+            models.try_emplace(known->first, known->second);
+            continue;
+        }
+        if (subtree4)
+        {
+            for (auto& [name, port] : model.ports)
+            {
+                port.inferred_subtree_remapping = true;
+            }
+            if (declared_models.count(model.registration_ID) == 0 && known != knownModels.end() &&
+                known->second.type == NodeType::SUBTREE)
+            {
+                for (const auto& [name, port] : known->second.ports)
+                {
+                    if (!port.inferred_subtree_remapping)
+                    {
+                        model.ports.insert_or_assign(name, port);
+                    }
+                }
             }
         }
-
-        for( QDomElement child = node.firstChildElement();
-             !child.isNull();
-             child = child.nextSiblingElement() )
+        auto [entry, inserted] = models.try_emplace(model.registration_ID, model);
+        if (!inserted && entry->second.type == model.type &&
+            (!format4 || subtree4 || declared_models.count(model.registration_ID) == 0))
         {
-            recursiveStep(child);
+            entry->second.ports.insert(model.ports.begin(), model.ports.end());
         }
-    };
-
-    for( QDomElement bt_root = root.firstChildElement("BehaviorTree");
-         !bt_root.isNull();
-         bt_root = bt_root.nextSiblingElement("BehaviorTree") )
-    {
-        auto first_child = bt_root.firstChildElement();
-        if( first_child.tagName() == "Root")
-        {
-            first_child = first_child.firstChildElement();
-        }
-        recursiveStep(first_child);
     }
     return models;
 }
@@ -140,7 +180,8 @@ NodeModels ReadTreeNodesModel(const QDomElement &root)
 
 
 void RecursivelyCreateXml(const FlowScene &scene, QDomDocument &doc,
-                          QDomElement& parent_element, const Node *node, bool format4)
+                          QDomElement& parent_element, const Node *node, bool format4,
+                          bool explicitTags, bool omitEmptyPorts)
 {
 
     const QtNodes::NodeDataModel* node_model = node->nodeDataModel();
@@ -150,7 +191,7 @@ void RecursivelyCreateXml(const FlowScene &scene, QDomDocument &doc,
     QString registration_name = bt_node->registrationName();
     QDomElement element;
 
-    if ((format4 && bt_node->nodeType() != NodeType::SUBTREE) ||
+    if ((format4 && !explicitTags && bt_node->nodeType() != NodeType::SUBTREE) ||
         BuiltinNodeModels().count(registration_name) != 0)
     {
         element = doc.createElement( registration_name.toStdString().c_str() );
@@ -175,7 +216,10 @@ void RecursivelyCreateXml(const FlowScene &scene, QDomDocument &doc,
     auto port_mapping = bt_node->getCurrentPortMapping(format4);
     for(const auto& port_it: port_mapping)
     {
-        element.setAttribute( port_it.first, port_it.second );
+        if (!omitEmptyPorts || !port_it.second.isEmpty() || port_it.first.startsWith('_'))
+        {
+            element.setAttribute(port_it.first, port_it.second);
+        }
     }
 
     parent_element.appendChild( element );
@@ -185,12 +229,190 @@ void RecursivelyCreateXml(const FlowScene &scene, QDomDocument &doc,
         auto node_children = getChildren(scene, *node, true );
         for(const QtNodes::Node* child : node_children)
         {
-            RecursivelyCreateXml(scene, doc, element, child, format4);
+            RecursivelyCreateXml(scene, doc, element, child, format4, explicitTags, omitEmptyPorts);
         }
     }
 }
 
-void VerifyXml4(const QDomDocument& doc, const NodeModels& models)
+QMap<QString, QStringList> AnalyzeSubtreeReferences(const QDomDocument& doc)
+{
+    QMap<QString, QStringList> references;
+    QMap<QString, QStringList> issues;
+    const auto root = doc.documentElement();
+    for (auto element = root.firstChildElement("BehaviorTree"); !element.isNull();
+         element = element.nextSiblingElement("BehaviorTree"))
+    {
+        const auto id = element.attribute("ID", QStringLiteral("BehaviorTree"));
+        if (references.contains(id))
+        {
+            issues[id].append(QObject::tr("Duplicate BehaviorTree ID '%1'.").arg(id));
+        }
+        auto& children = references[id];
+        QSet<QString> seen(children.cbegin(), children.cend());
+        const auto subtrees = element.elementsByTagName("SubTree");
+        for (int index = 0; index < subtrees.count(); ++index)
+        {
+            const auto target = subtrees.item(index).toElement().attribute("ID");
+            if (!seen.contains(target))
+            {
+                seen.insert(target);
+                children.append(target);
+            }
+        }
+    }
+
+    QMap<QString, QStringList> parents;
+    for (auto tree = references.cbegin(); tree != references.cend(); ++tree)
+    {
+        for (const auto& target : tree.value())
+        {
+            if (target == tree.key())
+            {
+                issues[tree.key()].append(QObject::tr("Tree '%1' references itself.").arg(target));
+            }
+            else if (!references.contains(target))
+            {
+                issues[tree.key()].append(QObject::tr("Tree '%1' references missing SubTree '%2'.")
+                                              .arg(tree.key(), target));
+            }
+            else
+            {
+                parents[target].append(tree.key());
+            }
+        }
+    }
+
+    // Collect postorder first, then traverse the reverse graph. Each component
+    // with more than one member is a cycle, even with multiple branches.
+    struct Visit
+    {
+        QString id;
+        qsizetype next = 0;
+    };
+    QSet<QString> visited;
+    QStringList finished;
+    for (auto tree = references.cbegin(); tree != references.cend(); ++tree)
+    {
+        if (visited.contains(tree.key()))
+        {
+            continue;
+        }
+        std::vector<Visit> stack{{tree.key()}};
+        visited.insert(tree.key());
+        while (!stack.empty())
+        {
+            auto& current = stack.back();
+            const auto& targets = references.constFind(current.id).value();
+            if (current.next == targets.size())
+            {
+                finished.append(current.id);
+                stack.pop_back();
+                continue;
+            }
+            const auto& target = targets[current.next++];
+            if (references.contains(target) && !visited.contains(target))
+            {
+                visited.insert(target);
+                stack.push_back({target});
+            }
+        }
+    }
+
+    visited.clear();
+    for (auto tree = finished.crbegin(); tree != finished.crend(); ++tree)
+    {
+        if (visited.contains(*tree))
+        {
+            continue;
+        }
+        QStringList component;
+        QStringList pending{*tree};
+        visited.insert(*tree);
+        while (!pending.empty())
+        {
+            const auto id = pending.takeLast();
+            component.append(id);
+            const auto incoming = parents.constFind(id);
+            if (incoming == parents.cend())
+            {
+                continue;
+            }
+            for (const auto& parent : incoming.value())
+            {
+                if (!visited.contains(parent))
+                {
+                    visited.insert(parent);
+                    pending.append(parent);
+                }
+            }
+        }
+        if (component.size() > 1)
+        {
+            component.sort();
+            const auto message = QObject::tr("Cyclic SubTree dependencies involve %1.")
+                                     .arg(component.join(QStringLiteral(", ")));
+            for (const auto& id : component)
+            {
+                issues[id].append(message);
+            }
+        }
+    }
+    if (issues.empty())
+    {
+        QMap<QString, int> depths;
+        for (const auto& tree : finished)
+        {
+            int depth = 1;
+            for (const auto& target : references.constFind(tree).value())
+            {
+                depth = std::max(depth, 1 + depths.value(target));
+            }
+            depths.insert(tree, depth);
+            if (depth > 256)
+            {
+                issues[tree].append(QObject::tr("SubTree nesting from '%1' exceeds 256 levels.").arg(tree));
+            }
+        }
+    }
+    return issues;
+}
+
+bool IsScriptAttribute(const QString& name)
+{
+    const auto key = name.toStdString();
+    return std::find(BT::PreCondNames.begin(), BT::PreCondNames.end(), key) != BT::PreCondNames.end() ||
+           std::find(BT::PostCondNames.begin(), BT::PostCondNames.end(), key) != BT::PostCondNames.end();
+}
+
+QString NodeAttributeWarning(const NodeModel& model, const QString& name, const QString& value)
+{
+    const auto key = name.toStdString();
+    if (IsScriptAttribute(name))
+    {
+        const auto result = BT::ValidateScript(value.toStdString());
+        if (!result)
+        {
+            return QObject::tr("Invalid %1 script. %2").arg(name, QString::fromStdString(result.error()));
+        }
+    }
+    else if (!BT::IsReservedAttribute(key))
+    {
+        const auto declared = model.ports.count(name) != 0;
+        const bool valid_name = BT::IsAllowedPortName(key);
+        if (declared && !valid_name && name != "__shared_blackboard")
+        {
+            return QObject::tr("Port '%1' must start with a letter and use a valid port name.").arg(name);
+        }
+        if (valid_name && !declared && model.type != NodeType::SUBTREE)
+        {
+            return QObject::tr("Node type '%1' has no port named '%2'.").arg(model.registration_ID, name);
+        }
+    }
+    return {};
+}
+
+void VerifyXml4(const QDomDocument& doc, const NodeModels& models, bool allowEditableErrors,
+                bool validatePorts, bool validateHierarchy)
 {
     std::unordered_map<std::string, BT::NodeType> registered_nodes;
     for (const auto& [name, model] : models)
@@ -202,55 +424,53 @@ void VerifyXml4(const QDomDocument& doc, const NodeModels& models)
         }
     }
     BT::VerifyXML(doc.toString().toStdString(), registered_nodes);
-
-    std::map<QString, std::vector<QString>> references;
-    const auto root = doc.documentElement();
-    for (auto element = root.firstChildElement("BehaviorTree"); !element.isNull();
-         element = element.nextSiblingElement("BehaviorTree"))
+    if (allowEditableErrors)
     {
-        const auto id = element.attribute("ID", QStringLiteral("BehaviorTree"));
-        auto [tree, inserted] = references.try_emplace(id);
-        if (!inserted)
+        return;
+    }
+    if (validateHierarchy)
+    {
+        const auto issues = AnalyzeSubtreeReferences(doc);
+        if (!issues.empty())
         {
-            throw std::runtime_error(QString("Duplicate BehaviorTree ID '%1'").arg(id).toStdString());
-        }
-        const auto subtrees = element.elementsByTagName("SubTree");
-        for (int index = 0; index < subtrees.count(); ++index)
-        {
-            tree->second.push_back(subtrees.item(index).toElement().attribute("ID"));
+            throw std::runtime_error(issues.first().front().toStdString());
         }
     }
-
-    std::set<QString> visiting;
-    std::set<QString> visited;
-    std::function<void(const QString&)> checkReferences = [&](const QString& id) {
-        if (visited.count(id) != 0)
-        {
-            return;
-        }
-        if (!visiting.insert(id).second)
-        {
-            throw std::runtime_error(QString("Cyclic SubTree reference to '%1'").arg(id).toStdString());
-        }
-        if (visiting.size() > 256)
-        {
-            throw std::runtime_error("SubTree references exceed the supported nesting depth");
-        }
-        for (const auto& target : references.at(id))
-        {
-            if (references.count(target) == 0)
-            {
-                throw std::runtime_error(QString("Tree '%1' references missing SubTree '%2'")
-                                             .arg(id, target).toStdString());
-            }
-            checkReferences(target);
-        }
-        visiting.erase(id);
-        visited.insert(id);
-    };
-    for (const auto& [id, targets] : references)
+    const auto root = doc.documentElement();
+    for (auto tree = root.firstChildElement("BehaviorTree"); !tree.isNull();
+         tree = tree.nextSiblingElement("BehaviorTree"))
     {
-        checkReferences(id);
+        std::vector<QDomElement> pending{tree.firstChildElement()};
+        while (!pending.empty())
+        {
+            const auto node = pending.back();
+            pending.pop_back();
+            const auto tag = node.tagName();
+            const auto id = BT::convertFromString<NodeType>(tag.toStdString()) == NodeType::UNDEFINED
+                                ? tag : node.attribute("ID", tag);
+            if (auto model = models.find(id); model != models.end())
+            {
+                const auto attributes = node.attributes();
+                for (int i = 0; i < attributes.size(); ++i)
+                {
+                    const auto attribute = attributes.item(i).toAttr();
+                    if (!validatePorts && !IsScriptAttribute(attribute.name()))
+                    {
+                        continue;
+                    }
+                    const auto warning = NodeAttributeWarning(model->second, attribute.name(), attribute.value());
+                    if (!warning.isEmpty())
+                    {
+                        throw std::runtime_error(QObject::tr("Tree '%1'. %2")
+                                                     .arg(tree.attribute("ID"), warning).toStdString());
+                    }
+                }
+            }
+            for (auto child = node.lastChildElement(); !child.isNull(); child = child.previousSiblingElement())
+            {
+                pending.push_back(child);
+            }
+        }
     }
 }
 

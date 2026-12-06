@@ -1,4 +1,5 @@
 #include "graphic_container.h"
+#include "XML_utilities.hpp"
 #include "utils.h"
 #include "mainwindow.h"
 
@@ -78,6 +79,22 @@ GraphicContainer::GraphicContainer(std::shared_ptr<DataModelRegistry> model_regi
 GraphicContainer::~GraphicContainer()
 {
     delete _view.data();
+}
+
+void GraphicContainer::setPortValidationEnabled(bool enabled)
+{
+    if (_validate_ports == enabled)
+    {
+        return;
+    }
+    _validate_ports = enabled;
+    for (const auto& [id, node] : _scene->nodes())
+    {
+        if (auto* model = dynamic_cast<BehaviorTreeDataModel*>(node->nodeDataModel()))
+        {
+            model->setPortValidationEnabled(enabled);
+        }
+    }
 }
 
 void GraphicContainer::lockEditing(bool locked)
@@ -403,6 +420,7 @@ void GraphicContainer::onNodeCreated(Node &node)
 {
     if( auto bt_node = dynamic_cast<BehaviorTreeDataModel*>( node.nodeDataModel() ) )
     {
+        bt_node->setPortValidationEnabled(_validate_ports);
         connect( bt_node, &BehaviorTreeDataModel::parameterUpdated,
                  this, &GraphicContainer::undoableChange );
 
@@ -440,7 +458,8 @@ void GraphicContainer::onNodeContextMenu(Node &node, const QPointF &)
         return;
     }
 
-    QMenu* node_menu = new QMenu(_view);
+    QMenu menu(main_win);
+    auto* node_menu = &menu;
     //--------------------------------
     createMorphSubMenu(node, node_menu);
     //--------------------------------
@@ -460,6 +479,7 @@ void GraphicContainer::onNodeContextMenu(Node &node, const QPointF &)
     //--------------------------------
     if(auto bt_node = dynamic_cast<BehaviorTreeDataModel*>(node.nodeDataModel()))
     {
+        bt_node->addAttributeActions(node_menu);
         auto subtree = node_menu->addAction("Create SubTree here");
         auto type = bt_node->nodeType();
         subtree->setEnabled( type == NodeType::DECORATOR || type == NodeType::CONTROL);
@@ -492,15 +512,19 @@ QtNodes::Node* GraphicContainer::substituteNode(Node *old_node, const QString& n
         {
             bt_new_node->setInstanceName( bt_old_node->instanceName() );
         }
-        // if the old one contains an editedport remapping, use it in new_node
-        for(const auto& old_it:  bt_old_node->getCurrentPortMapping() )
+        const auto new_mapping = bt_new_node->getCurrentPortMapping();
+        const bool same_tree_type = bt_old_node->nodeType() == NodeType::SUBTREE &&
+                                    bt_new_node->nodeType() == NodeType::SUBTREE;
+        for (const auto& [name, value] : bt_old_node->getCurrentPortMapping(true))
         {
-            auto new_mapping = bt_new_node->getCurrentPortMapping();
-            if( old_it.second.isEmpty() == false && new_mapping.count( old_it.first ) )
+            const bool subtree_mapping = same_tree_type &&
+                                         (name == "_autoremap" || BT::IsAllowedPortName(name.toStdString()));
+            if (subtree_mapping || IsScriptAttribute(name) || new_mapping.count(name))
             {
-                bt_new_node->setPortMapping( old_it.first, old_it.second );
+                bt_new_node->setPortMapping(name, value);
             }
         }
+        bt_new_node->updateNodeSize();
     }
 
     QPointF new_pos = prev_pos;
@@ -661,7 +685,7 @@ void GraphicContainer::onConnectionContextMenu(QtNodes::Connection &connection, 
         return;
     }
 
-    QMenu* conn_menu = new QMenu(_view);
+    QMenu* conn_menu = new QMenu(qobject_cast<QWidget*>(parent()));
 
     auto categories = {"Control", "Decorator"};
 

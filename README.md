@@ -27,7 +27,7 @@ cmake --install build --prefix "$PWD/install"
 
 ## Using the application
 
-- **Editor.** Open an XML tree or a `.btproj` with relative `<include>` paths. Save writes edited trees to their project files. Use **File → Create Project** to create a manifest and **Move to File** on a tree tab to reorganize it. **View** contains node search, XML preview and a second canvas. New diagrams use BehaviorTree.CPP 4 format. Existing legacy diagrams keep their format. Add `--output-svg output.svg` to export the primary tree from the command line.
+- **Editor.** Open an XML tree or a `.btproj` with relative `<include>` paths. **Ctrl+S** saves the active tree's source file and **Ctrl+Shift+S** saves the entire project. Select a source in **Project Files** to edit its includes. Use **File → Create Project** to create a manifest and **Move to File** on a tree tab to reorganize it. **View** contains node search, XML preview and a second canvas. **Ctrl+H** lists shortcuts. **Save Image** exports SVG, PNG or JPEG. Add `--output-svg output.svg` to export the primary tree from the command line.
 - **Monitor.** Connect to a running `BT::Groot2Publisher`, inspect Blackboard values, apply debugger hooks and record transitions. Legacy publishers use the v3 protocol selector. [Monitor setup and version support](docs/monitor.md)
 - **Replay.** Open a `.btlog`, SQLite recording or historical `.fbl`. Seek or zoom through its timeline, filter transitions, export matching rows to JSON, and inspect time spent in `RUNNING` and per-status counts. A log path on the command line opens Replay mode. [Replay and profiling guide](docs/replay.md)
 

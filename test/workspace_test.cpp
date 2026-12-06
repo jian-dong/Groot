@@ -4,14 +4,18 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QDockWidget>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QImageReader>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -49,6 +53,9 @@ private slots:
     void openProjectFromDialog();
     void projectProtectsExternalChanges();
     void themeAndShortcuts();
+    void xmlPreferences();
+    void hierarchyBanner();
+    void editIncludes();
     void largeTree();
 };
 
@@ -124,6 +131,61 @@ void WorkspaceTest::themeAndShortcuts()
     QVERIFY(shortcutsShown.contains("Keyboard Shortcuts…"));
 }
 
+void WorkspaceTest::xmlPreferences()
+{
+    MainWindow window(GraphicMode::EDITOR);
+    QString error;
+    QVERIFY2(window.loadFromXML(R"(<root BTCPP_format="4">
+        <BehaviorTree ID="Main"><SampleAction label=""/></BehaviorTree>
+        <TreeNodesModel><Action ID="SampleAction">
+            <input_port name="label" default="fallback"/>
+        </Action></TreeNodesModel>
+    </root>)", &error), qPrintable(error));
+    QVERIFY(window.saveToXML().contains("<SampleAction label=\"\""));
+    auto* preferences = window.findChild<QAction*>("xmlPreferencesAction");
+    QVERIFY(preferences);
+    QTimer::singleShot(0, &window, [] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        {
+            if (auto* legacy = dialog->findChild<QCheckBox*>("legacyXmlTagsPreference")) legacy->setChecked(true);
+            if (auto* omit = dialog->findChild<QCheckBox*>("omitEmptyPortsPreference")) omit->setChecked(true);
+            dialog->accept();
+        }
+    });
+    preferences->trigger();
+    const auto exported = window.saveToXML();
+    QSettings().remove("Editor/explicitXmlTags");
+    QSettings().remove("Editor/omitEmptyPorts");
+    QVERIFY(exported.contains("BTCPP_format=\"4\""));
+    QVERIFY(exported.contains("<Action ID=\"SampleAction\"/>"));
+    QVERIFY(!exported.contains("label=\"\""));
+}
+
+void WorkspaceTest::hierarchyBanner()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("Cyclic.btproj");
+    writeFile(path, R"(<root BTCPP_format="4" main_tree_to_execute="Alpha">
+        <BehaviorTree ID="Alpha"><SubTree ID="Beta"/></BehaviorTree>
+        <BehaviorTree ID="Beta"><SubTree ID="Alpha"/></BehaviorTree>
+    </root>)");
+    MainWindow window(GraphicMode::EDITOR);
+    QString error;
+    QVERIFY2(window.loadTreeFile(path, &error), qPrintable(error));
+    window.show();
+    auto* banner = window.findChild<QLabel*>("treeHierarchyWarning");
+    auto* projectList = window.findChild<QTreeWidget*>("projectFiles");
+    QVERIFY(banner && projectList);
+    QTRY_VERIFY(banner->isVisible());
+    QVERIFY(banner->text().contains("Alpha"));
+    const auto trees = projectList->findItems("Beta", Qt::MatchExactly | Qt::MatchRecursive);
+    QCOMPARE(trees.size(), 1);
+    QVERIFY(trees.front()->toolTip(0).contains("Alpha"));
+    QVERIFY(!window.saveTreeProject(&error));
+    QVERIFY(error.contains("Alpha"));
+}
+
 void WorkspaceTest::multiFileEditor()
 {
     QTemporaryDir directory;
@@ -188,6 +250,21 @@ void WorkspaceTest::multiFileEditor()
     model->setInstanceName("AfterEdit");
     QTRY_VERIFY(xml->toPlainText().contains("AfterEdit"));
 
+    for (const auto& [id, node] : main_tab->scene()->nodes())
+    {
+        auto* main_model = dynamic_cast<BehaviorTreeDataModel*>(node->nodeDataModel());
+        if (main_model && main_model->instanceName() == "CallStep")
+        {
+            main_model->setInstanceName("WaterPlants");
+        }
+    }
+    auto* save_current = window.findChild<QAction*>("actionSave");
+    QCOMPARE(save_current->shortcut(), QKeySequence("Ctrl+S"));
+    QVERIFY(save_current->isEnabled());
+    save_current->trigger();
+    QCOMPARE(readFile(project), manifest);
+    QCOMPARE(readFile(mission), mission_xml);
+    QVERIFY(readFile(step).contains("AfterEdit"));
     for (const auto& format : {QByteArray("png"), QByteArray("jpg")})
     {
         const auto image = directory.filePath(QStringLiteral("graph.%1").arg(QString::fromLatin1(format)));
@@ -200,13 +277,61 @@ void WorkspaceTest::multiFileEditor()
     window.on_actionEditor_mode_triggered();
     QVERIFY2(window.saveTreeProject(&error), qPrintable(error));
     QCOMPARE(readFile(project), manifest);
-    QCOMPARE(readFile(mission), mission_xml);
+    QVERIFY(readFile(mission).contains("WaterPlants"));
     QVERIFY(readFile(step).contains("AfterEdit"));
     QVERIFY(readFile(step).contains("editable=\"true\""));
     BT::BehaviorTreeFactory factory;
     factory.registerBehaviorTreeFromFile(project.toStdString());
     auto tree = factory.createTree("Mission");
     QCOMPARE(tree.tickOnce(), BT::NodeStatus::SUCCESS);
+}
+
+void WorkspaceTest::editIncludes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto project = directory.filePath("mission.btproj");
+    const auto mission = directory.filePath("Mission.xml");
+    const auto extra = directory.filePath("Extra.xml");
+    const QByteArray manifest = R"(<root BTCPP_format="4"><include path="Mission.xml"/></root>)";
+    writeFile(project, manifest);
+    writeFile(mission, R"(<root BTCPP_format="4"><BehaviorTree ID="Mission"><AlwaysSuccess/></BehaviorTree></root>)");
+    writeFile(extra, R"(<root BTCPP_format="4"><BehaviorTree ID="Extra"><AlwaysFailure/></BehaviorTree></root>)");
+    auto project_data = TreeProject::open(project);
+    auto models = BuiltinNodeModels();
+    QVERIFY_EXCEPTION_THROWN(project_data.saveIncludes(project, {"Mission.xml", "mission.btproj"}, models), std::runtime_error);
+    QCOMPARE(readFile(project), manifest);
+    project_data = project_data.saveIncludes(project, {"Mission.xml", "Extra.xml"}, models);
+    QCOMPARE(project_data.includes(project), (QStringList{"Mission.xml", "Extra.xml"}));
+    QCOMPARE(project_data.treeFiles().value("Extra"), extra);
+
+    MainWindow window(GraphicMode::EDITOR);
+    QString error;
+    QVERIFY2(window.loadTreeFile(project, &error), qPrintable(error));
+    window.show();
+    QVERIFY(window.getTabByName("Extra"));
+    auto* edit = window.findChild<QPushButton*>("editProjectIncludes");
+    QVERIFY(edit && edit->isEnabled());
+    bool removed = false;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        {
+            auto* paths = dialog->findChild<QListWidget*>("projectIncludePaths");
+            auto* remove = dialog->findChild<QPushButton*>("removeProjectInclude");
+            if (paths && remove && paths->count() == 2 && paths->item(1)->text() == "Extra.xml")
+            {
+                paths->setCurrentRow(1);
+                remove->click();
+                removed = paths->count() == 1;
+            }
+            dialog->done(removed ? QDialog::Accepted : QDialog::Rejected);
+        }
+    });
+    edit->click();
+    QVERIFY(removed);
+    QVERIFY(!window.getTabByName("Extra"));
+    QVERIFY(QFile::exists(extra));
+    QVERIFY(!readFile(project).contains("Extra.xml"));
 }
 
 void WorkspaceTest::openProjectFromDialog()

@@ -26,8 +26,11 @@ class QDockWidget;
 class QComboBox;
 class QGraphicsView;
 class QLineEdit;
+class QLabel;
+class QMenu;
 class QListWidget;
 class QPlainTextEdit;
+class QPushButton;
 class QTreeWidget;
 
 namespace WorkbenchTheme { struct Colors; }
@@ -179,15 +182,21 @@ private:
     bool applyTreeProject(std::shared_ptr<TreeProject> project, QString* error);
     void setupWorkspaceTools();
     void showKeyboardShortcuts();
+    void showXmlPreferences();
     void applyAppearance(const WorkbenchTheme::Colors& colors);
+    void populateRecentProjects();
+    void rememberRecentProject(const QString& path);
     void updateWorkspaceTools();
     void scheduleWorkspaceUpdate();
     void refreshSearchResults();
     void updateComparison(bool fit = false);
     void refreshProjectFiles();
+    void refreshTreeDiagnostics();
     void saveTreeAs(bool project);
+    void editProjectIncludes(const QString& path);
     void chooseTreeFile(const QString& name);
-    bool validateForSave(QString* error) const;
+    bool saveProjectFile(const QString& file, QString* error = nullptr);
+    bool validateForSave(QString* error, const QString& file = {}) const;
     QDomDocument buildEditorDocument() const;
 
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -267,10 +276,16 @@ private:
     QComboBox* _comparison_tree = nullptr;
     QGraphicsView* _comparison_view = nullptr;
     QTreeWidget* _project_files = nullptr;
+    QPushButton* _project_includes = nullptr;
+    QLabel* _hierarchy_banner = nullptr;
+    QMap<QString, QStringList> _tree_diagnostics;
+    QMenu* _recent_projects = nullptr;
     QColor _canvas_color;
     QAction* _save_as_action = nullptr;
+    QAction* _save_project_action = nullptr;
     QAction* _create_project_action = nullptr;
     QTimer* _workspace_timer = nullptr;
+    bool _validate_ports = true;
 
     SidepanelEditor* _editor_widget;
     SidepanelReplay* _replay_widget;

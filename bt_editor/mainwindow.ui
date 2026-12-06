@@ -343,7 +343,7 @@ QToolButton:disabled{
 </string>
          </property>
          <property name="text">
-          <string>Save Tree</string>
+          <string>Save File</string>
          </property>
          <property name="icon">
           <iconset resource="resources/icons.qrc">
@@ -852,7 +852,7 @@ QToolButton:disabled{
   </action>
   <action name="actionSave">
    <property name="text">
-    <string>Save</string>
+    <string>Save Current File</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+S</string>

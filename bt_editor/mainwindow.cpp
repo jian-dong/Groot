@@ -3,6 +3,7 @@
 
 #include <QDebug>
 #include <QSettings>
+#include <QStatusBar>
 #include <QTextStream>
 #include <QList>
 #include <QMap>
@@ -284,12 +285,14 @@ GraphicContainer* MainWindow::createTab(const QString &name)
         throw std::runtime_error(std::string("There is already a Tab named ") + name.toStdString() );
     }
     GraphicContainer* ti = new GraphicContainer( _model_registry, this );
+    ti->setPortValidationEnabled(_validate_ports);
     auto* saveImage = new QAction(tr("Save Image…"), ti->view());
     saveImage->setProperty("canvasContextMenu", true);
     ti->view()->addAction(saveImage);
     connect(saveImage, &QAction::triggered, this, &MainWindow::onSaveSvg);
     _tab_info.insert( {name, ti } );
     ti->view()->setBackgroundBrush(_canvas_color);
+
     ti->scene()->setLayout( _current_layout );
 
     ti->scene()->createNodeAtPos( "Root", "Root", QPointF(-30,-30) );
@@ -361,7 +364,7 @@ bool MainWindow::loadFromXML(const QString& xml_text, QString* error)
         return fail(tr("Unsupported BehaviorTree.CPP XML format: %1").arg(format));
     }
     QString main_tree = root.attribute("main_tree_to_execute");
-    const auto custom_models = ReadTreeNodesModel(root);
+    const auto custom_models = ReadTreeNodesModel(root, _treenode_models);
     NodeModels models = _treenode_models;
     for (const auto& [id, model] : custom_models)
     {
@@ -377,7 +380,7 @@ bool MainWindow::loadFromXML(const QString& xml_text, QString* error)
     {
         if (format == "4")
         {
-            VerifyXml4(document, models);
+            VerifyXml4(document, models, true);
         }
         for (auto element = root.firstChildElement("BehaviorTree"); !element.isNull();
              element = element.nextSiblingElement("BehaviorTree"))
@@ -503,6 +506,9 @@ QString MainWindow::saveToXML() const
 QDomDocument MainWindow::buildEditorDocument() const
 {
     QDomDocument doc;
+    const QSettings preferences;
+    const auto explicitTags = preferences.value("Editor/explicitXmlTags", false).toBool();
+    const auto omitEmptyPorts = preferences.value("Editor/omitEmptyPorts", false).toBool();
 
     const char* COMMENT_SEPARATOR = " ////////// ";
 
@@ -533,7 +539,8 @@ QDomDocument MainWindow::buildEditorDocument() const
         {
             for (const auto* child : getChildren(*scene, *root_node, true))
             {
-                RecursivelyCreateXml(*scene, doc, root_element, child, _btcpp_format == "4");
+                RecursivelyCreateXml(*scene, doc, root_element, child, _btcpp_format == "4",
+                                     explicitTags, omitEmptyPorts);
             }
         }
     }
@@ -561,6 +568,10 @@ QDomDocument MainWindow::buildEditorDocument() const
             {
                 const auto& port_name = port_it.first;
                 const auto& port = port_it.second;
+                if (port.inferred_subtree_remapping)
+                {
+                    continue;
+                }
 
                 QDomElement port_element = writePortModel(port_name, port, doc);
                 node.appendChild( port_element );
@@ -680,7 +691,8 @@ void MainWindow::on_actionSave_triggered()
     }
     if (_project)
     {
-        saveTreeProject();
+        const auto name = ui->tabWidget->tabText(ui->tabWidget->currentIndex());
+        saveProjectFile(_project->treeFiles().value(name, _project->entryPath()));
     }
     else
     {
@@ -1165,6 +1177,15 @@ QtNodes::Node* MainWindow::subTreeExpand(GraphicContainer &container,
 
     if( option == SUBTREE_EXPAND && subtree_model->expanded() == false)
     {
+        if (is_editor_mode)
+        {
+            const auto problems = AnalyzeSubtreeReferences(buildEditorDocument()).value(subtree_name);
+            if (!problems.isEmpty())
+            {
+                statusBar()->showMessage(problems.front(), 5000);
+                return &node;
+            }
+        }
         auto subtree_container = getTabByName(subtree_name);
         if (!subtree_container) {
             QMessageBox::warning(this, tr("Oops!"),

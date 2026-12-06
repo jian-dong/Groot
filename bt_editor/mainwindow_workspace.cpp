@@ -5,16 +5,22 @@
 #include "XML_utilities.hpp"
 #include "workbench_theme.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QFutureWatcher>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
@@ -30,12 +36,57 @@
 
 namespace
 {
+constexpr auto TreeMimeType = "application/x-bt-workbench-tree";
+
+class ProjectFilesView : public QTreeWidget
+{
+public:
+    using QTreeWidget::QTreeWidget;
+
+protected:
+    QMimeData* mimeData(const QList<QTreeWidgetItem*>& items) const override
+    {
+        auto* data = new QMimeData;
+        if (items.size() == 1 && items.front()->parent())
+        {
+            data->setData(TreeMimeType, items.front()->data(0, Qt::UserRole).toString().toUtf8());
+        }
+        return data;
+    }
+};
+
 class ComparisonView : public QGraphicsView
 {
 public:
     using QGraphicsView::QGraphicsView;
+    std::function<void(const QString&)> openTree;
 
 protected:
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (event->mimeData()->hasFormat(TreeMimeType))
+        {
+            event->acceptProposedAction();
+        }
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override
+    {
+        if (event->mimeData()->hasFormat(TreeMimeType))
+        {
+            event->acceptProposedAction();
+        }
+    }
+
+    void dropEvent(QDropEvent* event) override
+    {
+        if (openTree && event->mimeData()->hasFormat(TreeMimeType))
+        {
+            openTree(QString::fromUtf8(event->mimeData()->data(TreeMimeType)));
+            event->acceptProposedAction();
+        }
+    }
+
     void wheelEvent(QWheelEvent* event) override
     {
         const qreal factor = event->angleDelta().y() > 0 ? 1.15 : 1.0 / 1.15;
@@ -64,6 +115,7 @@ bool reportError(QWidget* parent, const QString& heading, const QString& message
 
 void MainWindow::setupWorkspaceTools()
 {
+    _validate_ports = QSettings().value("Editor/validatePorts", true).toBool();
     auto* view_menu = menuBar()->insertMenu(ui->menuMode->menuAction(), new QMenu(tr("&View"), this));
     auto* menu = view_menu->menu();
     auto makeDock = [&](const QString& name, const QString& title, Qt::DockWidgetArea area) {
@@ -77,19 +129,31 @@ void MainWindow::setupWorkspaceTools()
 
     ui->menuLoad->insertAction(ui->actionClear, ui->actionLoad);
     ui->menuLoad->insertAction(ui->actionClear, ui->actionSave);
+    _recent_projects = new QMenu(tr("Recent Projects"), ui->menuLoad);
+    _recent_projects->setObjectName("recentProjectsMenu");
+    ui->menuLoad->insertMenu(ui->actionClear, _recent_projects);
+    connect(_recent_projects, &QMenu::aboutToShow, this, &MainWindow::populateRecentProjects);
+
     auto* appearance = menu->addAction(tr("Theme Preferences…"), this, [this] {
         WorkbenchTheme::edit(this, [this](const auto& colors) { applyAppearance(colors); });
     });
     appearance->setObjectName("themePreferencesAction");
+    auto* xmlPreferences = ui->menuMode->addAction(tr("XML Preferences…"), this, &MainWindow::showXmlPreferences);
+    xmlPreferences->setObjectName("xmlPreferencesAction");
     auto* shortcuts = ui->menuHelp->addAction(tr("Keyboard Shortcuts…"), this, &MainWindow::showKeyboardShortcuts);
     shortcuts->setObjectName("keyboardShortcutsAction");
     shortcuts->setShortcut(QKeySequence(QStringLiteral("Ctrl+H")));
 
     _save_as_action = new QAction(tr("Export XML…"), this);
+    _save_project_action = new QAction(tr("Save Project"), this);
+    _save_project_action->setObjectName("saveProjectAction");
+    _save_project_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     _create_project_action = new QAction(tr("Create Project…"), this);
+    ui->menuLoad->insertAction(ui->actionClear, _save_project_action);
     ui->menuLoad->insertAction(ui->actionClear, _save_as_action);
     ui->menuLoad->insertAction(ui->actionClear, _create_project_action);
     connect(_save_as_action, &QAction::triggered, this, [this] { saveTreeAs(false); });
+    connect(_save_project_action, &QAction::triggered, this, [this] { saveTreeProject(); });
     connect(_create_project_action, &QAction::triggered, this, [this] { saveTreeAs(true); });
 
     _xml_dock = makeDock("xmlPreviewDock", tr("XML Preview"), Qt::BottomDockWidgetArea);
@@ -162,7 +226,14 @@ void MainWindow::setupWorkspaceTools()
     comparison_controls->addWidget(_comparison_tree, 1);
     comparison_controls->addWidget(fit);
     compare_layout->addLayout(comparison_controls);
-    _comparison_view = new ComparisonView(compare);
+    auto* comparison = new ComparisonView(compare);
+    comparison->openTree = [this](const QString& name) {
+        updateComparison();
+        _comparison_tree->setCurrentText(name);
+    };
+    comparison->setAcceptDrops(true);
+    comparison->viewport()->setAcceptDrops(true);
+    _comparison_view = comparison;
     _comparison_view->setObjectName("comparisonView");
     _comparison_view->setInteractive(false);
     _comparison_view->setDragMode(QGraphicsView::ScrollHandDrag);
@@ -175,19 +246,53 @@ void MainWindow::setupWorkspaceTools()
     connect(_comparison_tree, &QComboBox::currentTextChanged, this, [this] { updateComparison(true); });
 
     _project_dock = makeDock("projectFilesDock", tr("Project Files"), Qt::LeftDockWidgetArea);
-    _project_files = new QTreeWidget(_project_dock);
+    auto* project_pane = new QWidget(_project_dock);
+    auto* project_layout = new QVBoxLayout(project_pane);
+    project_layout->setContentsMargins(0, 0, 0, 0);
+    _project_files = new ProjectFilesView(project_pane);
+    _project_files->setDragEnabled(true);
+    _project_files->setDragDropMode(QAbstractItemView::DragOnly);
     _project_files->setObjectName("projectFiles");
     _project_files->setHeaderHidden(true);
     _project_files->setMinimumWidth(180);
-    _project_dock->setWidget(_project_files);
+    _project_includes = new QPushButton(tr("Edit Includes…"), project_pane);
+    _project_includes->setObjectName("editProjectIncludes");
+    _project_includes->setEnabled(false);
+    project_layout->addWidget(_project_files, 1);
+    project_layout->addWidget(_project_includes);
+    _project_dock->setWidget(project_pane);
+    connect(_project_files, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        const auto* group = item && item->parent() ? item->parent() : item;
+        _project_includes->setEnabled(_project && group &&
+                                      _project->files().contains(group->data(0, Qt::UserRole + 1).toString()));
+    });
+    connect(_project_includes, &QPushButton::clicked, this, [this] {
+        const auto* item = _project_files->currentItem();
+        if (item)
+        {
+            const auto* group = item->parent() ? item->parent() : item;
+            editProjectIncludes(group->data(0, Qt::UserRole + 1).toString());
+        }
+    });
     connect(_project_files, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
         onSubtreeSelected(item->data(0, Qt::UserRole).toString());
     });
+
+    _hierarchy_banner = new QLabel(this);
+    _hierarchy_banner->setObjectName("treeHierarchyWarning");
+    _hierarchy_banner->setTextFormat(Qt::PlainText);
+    _hierarchy_banner->setWordWrap(true);
+    _hierarchy_banner->setMargin(8);
+    _hierarchy_banner->setStyleSheet(
+        "QLabel { color: #432713; background: #ffe4b9; border: 1px solid #d5a467; border-radius: 4px; }");
+    _hierarchy_banner->hide();
+    ui->centralLayout->insertWidget(0, _hierarchy_banner);
 
     _workspace_timer = new QTimer(this);
     _workspace_timer->setSingleShot(true);
     _workspace_timer->setInterval(120);
     connect(_workspace_timer, &QTimer::timeout, this, [this] {
+        refreshTreeDiagnostics();
         if (_xml_dock->isVisible())
         {
             const auto xml = saveToXML();
@@ -260,6 +365,46 @@ void MainWindow::showKeyboardShortcuts()
     dialog.exec();
 }
 
+void MainWindow::showXmlPreferences()
+{
+    QDialog dialog(this);
+    dialog.setObjectName("xmlPreferencesDialog");
+    dialog.setWindowTitle(tr("XML Preferences"));
+    auto* layout = new QVBoxLayout(&dialog);
+    QSettings settings;
+    auto* legacy = new QCheckBox(tr("Write custom node IDs using explicit tags"), &dialog);
+    legacy->setObjectName("legacyXmlTagsPreference");
+    legacy->setToolTip(tr("For example, write <Action ID=\"ReadSensor\"/>. "
+                          "The document keeps its BehaviorTree.CPP version."));
+    legacy->setChecked(settings.value("Editor/explicitXmlTags", false).toBool());
+    auto* omitEmpty = new QCheckBox(tr("Omit empty port values"), &dialog);
+    omitEmpty->setObjectName("omitEmptyPortsPreference");
+    omitEmpty->setToolTip(tr("Omitting an empty attribute allows the executor to use the port's default."));
+    omitEmpty->setChecked(settings.value("Editor/omitEmptyPorts", false).toBool());
+    auto* validatePorts = new QCheckBox(tr("Validate port names and values"), &dialog);
+    validatePorts->setObjectName("validatePortsPreference");
+    validatePorts->setChecked(_validate_ports);
+    layout->addWidget(legacy);
+    layout->addWidget(omitEmpty);
+    layout->addWidget(validatePorts);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() == QDialog::Accepted)
+    {
+        settings.setValue("Editor/explicitXmlTags", legacy->isChecked());
+        settings.setValue("Editor/omitEmptyPorts", omitEmpty->isChecked());
+        settings.setValue("Editor/validatePorts", validatePorts->isChecked());
+        _validate_ports = validatePorts->isChecked();
+        for (const auto& [name, tab] : _tab_info)
+        {
+            tab->setPortValidationEnabled(_validate_ports);
+        }
+        scheduleWorkspaceUpdate();
+    }
+}
+
 void MainWindow::applyAppearance(const WorkbenchTheme::Colors& colors)
 {
     WorkbenchTheme::applyPalette(colors);
@@ -313,13 +458,44 @@ void MainWindow::applyAppearance(const WorkbenchTheme::Colors& colors)
     }
 }
 
+void MainWindow::populateRecentProjects()
+{
+    _recent_projects->clear();
+    const auto paths = QSettings().value("Editor/recentProjects").toStringList();
+    if (paths.isEmpty())
+    {
+        _recent_projects->addAction(tr("No recent projects"))->setEnabled(false);
+        return;
+    }
+    for (const auto& path : paths)
+    {
+        const QFileInfo file(path);
+        const auto label = file.fileName().replace("&", "&&");
+        auto* action = _recent_projects->addAction(label, this, [this, path] { loadTreeFileAsync(path); });
+        action->setToolTip(path);
+        action->setStatusTip(path);
+        action->setEnabled(file.isFile());
+    }
+}
+
+void MainWindow::rememberRecentProject(const QString& path)
+{
+    QSettings settings;
+    auto paths = settings.value("Editor/recentProjects").toStringList();
+    paths.removeAll(path);
+    paths.prepend(path);
+    settings.setValue("Editor/recentProjects", paths.mid(0, 10));
+}
+
 void MainWindow::updateWorkspaceTools()
 {
     const bool editor = _current_mode == GraphicMode::EDITOR;
+    _recent_projects->menuAction()->setVisible(editor);
     for (auto* action : {ui->actionLoad, ui->actionSave, _save_as_action, _create_project_action})
     {
         action->setVisible(editor);
     }
+    _save_project_action->setVisible(editor && _project);
     for (auto* dock : {_xml_dock, _project_dock})
     {
         dock->toggleViewAction()->setVisible(editor);
@@ -427,25 +603,28 @@ void MainWindow::updateComparison(bool fit)
 
 void MainWindow::refreshProjectFiles()
 {
+    const auto* previous = _project_files->currentItem();
+    const auto selected_tree = previous ? previous->data(0, Qt::UserRole).toString() : QString();
+    const auto* group = previous && previous->parent() ? previous->parent() : previous;
+    const auto selected_file = group ? group->data(0, Qt::UserRole + 1).toString() : QString();
     _project_files->clear();
-    if (!_project)
-    {
-        return;
-    }
     QMap<QString, QTreeWidgetItem*> groups;
-    const auto files = _project->treeFiles();
-    const auto entry = _project->entryPath();
+    const auto files = _project ? _project->treeFiles() : QMap<QString, QString>{};
+    const auto entry = _project ? _project->entryPath() : QString();
     const auto dir = QFileInfo(entry).absoluteDir();
     auto addGroup = [&](const QString& file) {
         auto*& group = groups[file];
         if (!group)
         {
-            group = new QTreeWidgetItem(_project_files, {dir.relativeFilePath(file)});
+            group = new QTreeWidgetItem(_project_files,
+                {file.isEmpty() ? tr("Unsaved trees") : dir.relativeFilePath(file)});
             group->setToolTip(0, file);
+            group->setFlags(group->flags() & ~Qt::ItemIsDragEnabled);
+            group->setData(0, Qt::UserRole + 1, file);
         }
         return group;
     };
-    for (const auto& file : _project->files())
+    for (const auto& file : (_project ? _project->files() : QStringList{}))
     {
         addGroup(file);
     }
@@ -454,9 +633,54 @@ void MainWindow::refreshProjectFiles()
         const auto path = files.value(name, entry);
         auto* item = new QTreeWidgetItem(addGroup(path), {name});
         item->setData(0, Qt::UserRole, name);
-        ui->tabWidget->setTabToolTip(ui->tabWidget->indexOf(tab->view()), path);
+        if (name == selected_tree)
+        {
+            _project_files->setCurrentItem(item);
+        }
+        const auto diagnostics = _tree_diagnostics.value(name);
+        if (!diagnostics.isEmpty())
+        {
+            item->setForeground(0, QColor("#c84352"));
+            item->setToolTip(0, diagnostics.join('\n'));
+        }
     }
     _project_files->expandAll();
+    if (!_project_files->currentItem())
+    {
+        _project_files->setCurrentItem(groups.value(selected_file, groups.value(entry)));
+    }
+}
+
+void MainWindow::refreshTreeDiagnostics()
+{
+    if (_current_mode != GraphicMode::EDITOR)
+    {
+        _tree_diagnostics.clear();
+        _hierarchy_banner->hide();
+        return;
+    }
+
+    _tree_diagnostics = AnalyzeSubtreeReferences(buildEditorDocument());
+    const auto activeName = ui->tabWidget->tabText(ui->tabWidget->currentIndex());
+    const auto active = _tree_diagnostics.value(activeName);
+    _hierarchy_banner->setText(active.join('\n'));
+    _hierarchy_banner->setVisible(!active.isEmpty());
+
+    const auto files = _project ? _project->treeFiles() : QMap<QString, QString>{};
+    const auto entry = _project ? _project->entryPath() : QString();
+    for (int index = 0; index < ui->tabWidget->count(); ++index)
+    {
+        const auto name = ui->tabWidget->tabText(index);
+        auto description = _tree_diagnostics.value(name);
+        const auto path = files.value(name, entry);
+        if (!path.isEmpty())
+        {
+            description.prepend(path);
+        }
+        ui->tabWidget->setTabToolTip(index, description.join('\n'));
+        ui->tabWidget->tabBar()->setTabTextColor(index, _tree_diagnostics.contains(name)
+                                                   ? QColor("#c84352") : QColor());
+    }
 }
 
 void MainWindow::clearTabs()
@@ -465,6 +689,8 @@ void MainWindow::clearTabs()
     statusBar()->clearMessage();
     const QSignalBlocker blocker(ui->tabWidget);
     _comparison_view->setScene(nullptr);
+    _tree_diagnostics.clear();
+    _hierarchy_banner->hide();
     _runtime_trees.clear();
     ui->tabWidget->clear();
     for (const auto& [name, tab] : _tab_info)
@@ -590,10 +816,13 @@ bool MainWindow::applyTreeProject(std::shared_ptr<TreeProject> project, QString*
         _current_state.project = _project;
         clearUndoStacks();
         setWindowFilePath(_project->entryPath());
+        updateWorkspaceTools();
         if (_project->isMultiFile())
         {
             _project_dock->show();
         }
+        rememberRecentProject(_project->entryPath());
+        refreshTreeDiagnostics();
         refreshProjectFiles();
         return true;
     }
@@ -608,7 +837,7 @@ bool MainWindow::loadReplayFile(const QString& path, QString* error)
     return _replay_widget->openLogFile(path, error);
 }
 
-bool MainWindow::validateForSave(QString* error) const
+bool MainWindow::validateForSave(QString* error, const QString& file) const
 {
     error->clear();
     if (_tab_info.empty())
@@ -616,45 +845,80 @@ bool MainWindow::validateForSave(QString* error) const
         *error = tr("Create a behavior tree before saving.");
         return false;
     }
+    const auto sources = _project ? _project->treeFiles() : QMap<QString, QString>{};
     for (const auto& [name, tab] : _tab_info)
     {
+        if (!file.isEmpty() && sources.value(name, _project->entryPath()) != file)
+        {
+            continue;
+        }
         if (!tab->containsValidTree())
         {
             *error = tr("Tree '%1' has unconnected nodes or an incomplete branch.").arg(name);
             return false;
         }
     }
-    if (_btcpp_format == "4")
+    auto document = buildEditorDocument();
+    if (!file.isEmpty())
     {
-        try
+        auto root = document.documentElement();
+        const auto entry = _project->entryPath();
+        for (auto tree = root.firstChildElement("BehaviorTree"); !tree.isNull();)
         {
-            VerifyXml4(buildEditorDocument(), _treenode_models);
+            const auto next = tree.nextSiblingElement("BehaviorTree");
+            if (sources.value(tree.attribute("ID"), entry) != file)
+            {
+                root.removeChild(tree);
+            }
+            tree = next;
         }
-        catch (const std::exception& exception)
+    }
+    try
+    {
+        if (_btcpp_format == "4")
         {
-            *error = QString::fromUtf8(exception.what());
-            return false;
+            VerifyXml4(document, _treenode_models, false, _validate_ports, file.isEmpty());
         }
+        else if (file.isEmpty())
+        {
+            const auto diagnostics = AnalyzeSubtreeReferences(document);
+            if (!diagnostics.isEmpty())
+            {
+                *error = diagnostics.cbegin().value().join('\n');
+                return false;
+            }
+        }
+    }
+    catch (const std::exception& exception)
+    {
+        *error = QString::fromUtf8(exception.what());
+        return false;
     }
     return true;
 }
 
 bool MainWindow::saveTreeProject(QString* error)
 {
+    return saveProjectFile({}, error);
+}
+
+bool MainWindow::saveProjectFile(const QString& file, QString* error)
+{
     QString validation;
-    if (!_project || !validateForSave(&validation))
+    if (!_project || !validateForSave(&validation, file))
     {
         return reportError(this, tr("Could not save Behavior Tree"),
                            _project ? validation : tr("Open or create a project first."), error);
     }
     try
     {
-        _project->save(buildEditorDocument());
+        _project->save(buildEditorDocument(), file);
         if (error)
         {
             error->clear();
         }
-        statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(_project->entryPath()).fileName()), 3000);
+        const auto saved = file.isEmpty() ? _project->entryPath() : file;
+        statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(saved).fileName()), 3000);
         refreshProjectFiles();
         return true;
     }
@@ -702,16 +966,99 @@ void MainWindow::saveTreeAs(bool project)
             _project = std::make_shared<TreeProject>(std::move(opened));
             _current_state.project = _project;
             setWindowFilePath(path);
+            updateWorkspaceTools();
             if (project)
             {
                 _project_dock->show();
             }
+            rememberRecentProject(_project->entryPath());
             refreshProjectFiles();
         }
         catch (const std::exception& exception)
         {
             reportError(this, tr("Saved XML, but could not open it"), QString::fromUtf8(exception.what()), nullptr);
         }
+    }
+}
+
+void MainWindow::editProjectIncludes(const QString& path)
+{
+    const auto current = _project->includes(path);
+    const auto directory = QFileInfo(path).absoluteDir();
+    QDialog dialog(this);
+    dialog.setObjectName("projectIncludesDialog");
+    dialog.setWindowTitle(tr("Includes in %1").arg(QFileInfo(path).fileName()));
+    dialog.resize(510, 320);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QListWidget(&dialog);
+    list->setObjectName("projectIncludePaths");
+    list->addItems(current);
+    layout->addWidget(list, 1);
+    auto* actions = new QHBoxLayout;
+    auto* add = new QPushButton(tr("Add XML…"), &dialog);
+    add->setObjectName("addProjectInclude");
+    auto* remove = new QPushButton(tr("Remove Selected"), &dialog);
+    remove->setObjectName("removeProjectInclude");
+    remove->setEnabled(false);
+    actions->addWidget(add);
+    actions->addWidget(remove);
+    actions->addStretch();
+    layout->addLayout(actions);
+    connect(add, &QPushButton::clicked, &dialog, [&, this] {
+        const auto dependency = QFileDialog::getOpenFileName(&dialog, tr("Add Included XML"),
+                                                             directory.path(), tr("BehaviorTree XML (*.xml)"));
+        if (!dependency.isEmpty())
+        {
+            const auto relative = directory.relativeFilePath(dependency);
+            const auto existing = list->findItems(relative, Qt::MatchExactly);
+            if (existing.isEmpty())
+            {
+                list->addItem(relative);
+                list->setCurrentRow(list->count() - 1);
+            }
+            else
+            {
+                list->setCurrentItem(existing.front());
+            }
+        }
+    });
+    connect(remove, &QPushButton::clicked, list, [list] { delete list->takeItem(list->currentRow()); });
+    connect(list, &QListWidget::currentRowChanged, remove, [remove](int row) { remove->setEnabled(row >= 0); });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+
+    QStringList paths;
+    for (int i = 0; i < list->count(); ++i)
+    {
+        paths.append(list->item(i)->text());
+    }
+    if (paths == current)
+    {
+        return;
+    }
+    if (_project->hasChanges(buildEditorDocument()) &&
+        (QMessageBox::question(this, tr("Save Project"),
+          tr("Save the current tree edits before applying the include changes?"),
+          QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save ||
+         !saveTreeProject()))
+    {
+        return;
+    }
+
+    try
+    {
+        auto updated = std::make_shared<TreeProject>(_project->saveIncludes(path, paths, _treenode_models));
+        applyTreeProject(std::move(updated), nullptr);
+    }
+    catch (const std::exception& exception)
+    {
+        reportError(this, tr("Could not save includes"), QString::fromUtf8(exception.what()), nullptr);
     }
 }
 

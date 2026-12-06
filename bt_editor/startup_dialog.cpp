@@ -7,6 +7,9 @@
 #include <QSvgRenderer>
 #include <QImage>
 #include <QLabel>
+#include <QFileInfo>
+#include <QMenu>
+#include <QPushButton>
 
 StartupDialog::StartupDialog(QWidget *parent) :
     QDialog(parent),
@@ -15,16 +18,43 @@ StartupDialog::StartupDialog(QWidget *parent) :
 {
     ui->setupUi(this);
 
-    setFixedSize( size() );
-
     QSettings settings;
     QString mode  = settings.value("StartupDialog.Mode", "EDITOR").toString();
     _mode = getGraphicModeFromString( mode );
+#ifndef ZMQ_FOUND
+    if (_mode == GraphicMode::MONITOR)
+    {
+        _mode = GraphicMode::EDITOR;
+    }
+#endif
 
     auto* label = new QLabel(tr("Behavior Tree Workbench"));
     label->setAlignment(Qt::AlignCenter);
     label->setStyleSheet("font-size: 24px; font-weight: bold; color: #b7e5cd;");
     ui->frame->layout()->addWidget(label);
+
+    auto* recent = new QPushButton(tr("Open Recent Project"), this);
+    auto* menu = new QMenu(recent);
+    menu->setToolTipsVisible(true);
+    for (const auto& path : settings.value("Editor/recentProjects").toStringList())
+    {
+        const QFileInfo file(path);
+        if (!file.isFile())
+        {
+            continue;
+        }
+        auto* action = menu->addAction(file.fileName().replace("&", "&&"), this, [this, path] {
+            _selectedPath = path;
+            _mode = GraphicMode::EDITOR;
+            on_toolButtonStart_clicked();
+        });
+        action->setToolTip(path);
+    }
+    recent->setMenu(menu);
+    recent->setVisible(!menu->isEmpty());
+    ui->verticalLayout->insertWidget(ui->verticalLayout->indexOf(ui->labelDescription) + 1,
+                                     recent, 0, Qt::AlignHCenter);
+    setFixedSize(sizeHint().expandedTo(size()));
 
     updateCurrentMode();
 

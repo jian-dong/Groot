@@ -30,6 +30,7 @@ public:
     const QtNodes::FlowView* view() const { return _view; }
 
     void lockEditing(bool locked);
+    void setPortValidationEnabled(bool enabled);
 
     void lockSubtreeEditing(QtNodes::Node& node, bool locked, bool change_style);
 
@@ -91,6 +92,7 @@ private:
     EditorFlowScene* _scene;
     QPointer<QtNodes::FlowView> _view;
     bool _fit_on_show = true;
+    bool _validate_ports = true;
 
     void createMorphSubMenu(QtNodes::Node &node, QMenu *nodeMenu);
 

@@ -18,6 +18,7 @@ public:
     ~StartupDialog();
 
     GraphicMode getGraphicMode() const { return _mode; }
+    QString selectedPath() const { return _selectedPath; }
 
 private slots:
     void on_toolButtonEditor_clicked();
@@ -36,6 +37,7 @@ private:
     Ui::StartupDialog *ui;
 
     GraphicMode _mode;
+    QString _selectedPath;
 
 };
 

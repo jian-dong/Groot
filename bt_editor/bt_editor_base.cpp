@@ -159,7 +159,8 @@ bool NodeModel::operator ==(const NodeModel &other) const
         {
             return false;
         }
-        if (port_it.second.type_name != other_it->second.type_name ||
+        if (port_it.second.inferred_subtree_remapping != other_it->second.inferred_subtree_remapping ||
+            port_it.second.type_name != other_it->second.type_name ||
             port_it.second.description != other_it->second.description ||
             port_it.second.default_value != other_it->second.default_value)
         {
