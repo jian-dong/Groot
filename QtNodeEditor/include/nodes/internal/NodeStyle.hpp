@@ -19,6 +19,8 @@ public:
 public:
 
   static void setNodeStyle(QString jsonText);
+  static void setNodeStyle(const NodeStyle& style);
+  static const NodeStyle& defaultStyle();
 
 private:
 

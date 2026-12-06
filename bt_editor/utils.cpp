@@ -466,8 +466,8 @@ BuildTreeFromFlatbuffers(const Serialization::BehaviorTree *fb_behavior_tree)
 std::pair<QtNodes::NodeStyle, QtNodes::ConnectionStyle>
 getStyleFromStatus(NodeStatus status, NodeStatus prev_status)
 {
-    QtNodes::NodeStyle  node_style;
-    QtNodes::ConnectionStyle conn_style;
+    auto node_style = QtNodes::NodeStyle::defaultStyle();
+    auto conn_style = QtNodes::ConnectionStyle::defaultStyle();
 
     float penWidth = 3.0;
 

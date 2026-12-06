@@ -80,11 +80,6 @@ main(int argc, char *argv[])
     }
     const auto path = parser.isSet(file_option) ? parser.value(file_option) : paths.value(0);
 
-    QFile styleFile( ":/stylesheet.qss" );
-    styleFile.open( QFile::ReadOnly );
-    QString style( styleFile.readAll() );
-    app.setStyleSheet( style );
-
     if( parser.isSet(test_option) )
     {
         MainWindow win( GraphicMode::EDITOR );

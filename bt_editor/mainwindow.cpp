@@ -137,6 +137,7 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     dynamic_cast<QVBoxLayout*>(ui->leftFrame->layout())->setStretch(1,1);
 
     auto arrange_shortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_A), this);
+    arrange_shortcut->setProperty("shortcutDescription", tr("Arrange the current tree"));
 
     connect( arrange_shortcut, &QShortcut::activated,
             this,   &MainWindow::onAutoArrange  );
@@ -145,9 +146,11 @@ MainWindow::MainWindow(GraphicMode initial_mode,
     ui->splitter->setStretchFactor(1, 4);
 
     QShortcut* undo_shortcut = new QShortcut(QKeySequence::Undo, this);
+    undo_shortcut->setProperty("shortcutDescription", tr("Undo"));
     connect( undo_shortcut, &QShortcut::activated, this, &MainWindow::onUndoInvoked );
 
     QShortcut* redo_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Z")), this);
+    redo_shortcut->setProperty("shortcutDescription", tr("Redo"));
     connect( redo_shortcut, &QShortcut::activated, this, &MainWindow::onRedoInvoked );
 
     connect( _editor_widget, &SidepanelEditor::nodeModelEdited,
@@ -281,8 +284,12 @@ GraphicContainer* MainWindow::createTab(const QString &name)
         throw std::runtime_error(std::string("There is already a Tab named ") + name.toStdString() );
     }
     GraphicContainer* ti = new GraphicContainer( _model_registry, this );
+    auto* saveImage = new QAction(tr("Save Image…"), ti->view());
+    saveImage->setProperty("canvasContextMenu", true);
+    ti->view()->addAction(saveImage);
+    connect(saveImage, &QAction::triggered, this, &MainWindow::onSaveSvg);
     _tab_info.insert( {name, ti } );
-
+    ti->view()->setBackgroundBrush(_canvas_color);
     ti->scene()->setLayout( _current_layout );
 
     ti->scene()->createNodeAtPos( "Root", "Root", QPointF(-30,-30) );
@@ -702,16 +709,27 @@ void MainWindow::onSaveSvg()
     QString directory_path  = settings.value("MainWindow.lastSaveSvgDirectory",
                                             last_load_path ).toString();
 
-    QString fileName = QFileDialog::getSaveFileName(this,
-                                                    tr("Save BehaviorTree to svg"), directory_path,
-                                                    tr("SVG files (*.svg)"));
+    QString filter;
+    const auto svg = tr("SVG image (*.svg)");
+    const auto png = tr("PNG image (*.png)");
+    const auto jpeg = tr("JPEG image (*.jpg *.jpeg)");
+    auto fileName = QFileDialog::getSaveFileName(this, tr("Save Tree Image"), directory_path,
+                    QStringList{svg, png, jpeg}.join(";;"), &filter);
     if (fileName.isEmpty())
     {
         return;
     }
-    if (!tab->saveSvgFile(fileName))
+    auto extension = QFileInfo(fileName).suffix().toLower();
+    if (extension != "svg" && extension != "png" && extension != "jpg" && extension != "jpeg")
     {
-        QMessageBox::warning(this, tr("SVG export failed"), tr("Could not write %1.").arg(fileName));
+        extension = filter == jpeg ? "jpg" : filter == png ? "png" : "svg";
+        fileName += '.' + extension;
+    }
+    const bool saved = extension == "svg" ? tab->saveSvgFile(fileName) :
+                       tab->saveRasterFile(fileName, extension.toLatin1());
+    if (!saved)
+    {
+        QMessageBox::warning(this, tr("Image export failed"), tr("Could not write %1.").arg(fileName));
         return;
     }
 
@@ -1634,8 +1652,8 @@ bool MainWindow::SavedState::operator ==(const MainWindow::SavedState &other) co
 
 void MainWindow::resetTreeStyle(AbsBehaviorTree &tree){
     //printf("resetTreeStyle\n");
-    QtNodes::NodeStyle  node_style;
-    QtNodes::ConnectionStyle conn_style;
+    const auto node_style = QtNodes::NodeStyle::defaultStyle();
+    const auto conn_style = QtNodes::ConnectionStyle::defaultStyle();
 
     for(auto abs_node: tree.nodes()){
         auto gui_node = abs_node.graphic_node;

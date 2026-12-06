@@ -109,6 +109,17 @@ contextMenuEvent(QContextMenuEvent *event)
   }
 
   QMenu modelMenu;
+  for (auto* action : actions())
+  {
+    if (action->property("canvasContextMenu").toBool())
+    {
+      modelMenu.addAction(action);
+    }
+  }
+  if (!modelMenu.isEmpty())
+  {
+    modelMenu.addSeparator();
+  }
 
   auto skipText = QStringLiteral("skip me");
 

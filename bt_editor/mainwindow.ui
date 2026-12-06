@@ -621,7 +621,7 @@ QToolButton:disabled{
 </string>
          </property>
          <property name="text">
-          <string>Save svg</string>
+          <string>Save Image</string>
          </property>
          <property name="icon">
           <iconset resource="resources/icons.qrc">

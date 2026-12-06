@@ -63,6 +63,7 @@ add_library(behavior_tree_editor STATIC
     bt_editor/models/SubtreeNodeModel.cpp
     bt_editor/mainwindow.cpp
     bt_editor/mainwindow_workspace.cpp
+    bt_editor/workbench_theme.cpp
     bt_editor/tree_project.cpp
     bt_editor/editor_flowscene.cpp
     bt_editor/utils.cpp

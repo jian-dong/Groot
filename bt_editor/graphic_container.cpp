@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QApplication>
 #include <QInputDialog>
+#include <QImageWriter>
 #include <QSaveFile>
 #include <QSvgGenerator>
 #include <QTimer>
@@ -112,7 +113,7 @@ void GraphicContainer::lockEditing(bool locked)
         if( !locked )
         {
             node->nodeGraphicsObject().setGeometryChanged();
-            QtNodes::NodeStyle style;
+            const auto style = QtNodes::NodeStyle::defaultStyle();
             node->nodeDataModel()->setNodeStyle( style );
             node->nodeGraphicsObject().update();
         }
@@ -153,7 +154,7 @@ void GraphicContainer::lockSubtreeEditing(Node &root_node, bool locked, bool cha
         //--------------------------------
         if( locked && change_style )
         {
-            QtNodes::NodeStyle style;
+            auto style = QtNodes::NodeStyle::defaultStyle();
             style.GradientColor0.setBlue(120);
             style.GradientColor1.setBlue(100);
             style.GradientColor2.setBlue(90);
@@ -195,6 +196,40 @@ bool GraphicContainer::saveSvgFile(const QString& path)
     }
     _scene->render(&painter, rect, rect);
     return painter.end() && file.commit();
+}
+
+bool GraphicContainer::saveRasterFile(const QString& path, const QByteArray& format) const
+{
+    const auto source = _scene->itemsBoundingRect().adjusted(-16, -16, 16, 16);
+    auto size = source.size().toSize();
+    if (size.isEmpty())
+    {
+        return false;
+    }
+    if (size.width() > 4096 || size.height() > 4096)
+    {
+        size.scale(4096, 4096, Qt::KeepAspectRatio);
+        size = size.expandedTo(QSize(1, 1));
+    }
+    QImage image(size, QImage::Format_RGB32);
+    if (image.isNull())
+    {
+        return false;
+    }
+    image.fill(_view->backgroundBrush().color());
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    _scene->render(&painter, QRectF(QPointF(), QSizeF(size)), source);
+    painter.end();
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+    {
+        return false;
+    }
+    QImageWriter writer(&file, format);
+    writer.setQuality(92);
+    return writer.write(image) && file.commit();
 }
 
 void GraphicContainer::zoomHomeView()

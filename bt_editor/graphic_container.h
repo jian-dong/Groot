@@ -36,6 +36,7 @@ public:
     void nodeReorder();
 
     bool saveSvgFile(const QString& path);
+    bool saveRasterFile(const QString& path, const QByteArray& format) const;
 
     void zoomHomeView();
     void restoreView(const QTransform& transform, const QRectF& rect);

@@ -19,6 +19,8 @@ public:
 public:
 
   static void setConnectionStyle(QString jsonText);
+  static void setConnectionStyle(const ConnectionStyle& style);
+  static const ConnectionStyle& defaultStyle();
 
 private:
 

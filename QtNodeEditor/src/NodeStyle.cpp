@@ -45,6 +45,16 @@ setNodeStyle(QString jsonText)
   StyleCollection::setNodeStyle(style);
 }
 
+void NodeStyle::setNodeStyle(const NodeStyle& style)
+{
+  StyleCollection::setNodeStyle(style);
+}
+
+const NodeStyle& NodeStyle::defaultStyle()
+{
+  return StyleCollection::nodeStyle();
+}
+
 
 #ifdef STYLE_DEBUG
   #define NODE_STYLE_CHECK_UNDEFINED_VALUE(v, variable) { \

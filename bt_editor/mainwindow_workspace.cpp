@@ -3,8 +3,10 @@
 
 #include "models/BehaviorTreeNodeModel.hpp"
 #include "XML_utilities.hpp"
+#include "workbench_theme.h"
 
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -21,6 +23,8 @@
 #include <QStatusBar>
 #include <QTreeWidget>
 #include <QWheelEvent>
+#include <nodes/ConnectionStyle>
+#include <nodes/NodeStyle>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
@@ -73,6 +77,14 @@ void MainWindow::setupWorkspaceTools()
 
     ui->menuLoad->insertAction(ui->actionClear, ui->actionLoad);
     ui->menuLoad->insertAction(ui->actionClear, ui->actionSave);
+    auto* appearance = menu->addAction(tr("Theme Preferences…"), this, [this] {
+        WorkbenchTheme::edit(this, [this](const auto& colors) { applyAppearance(colors); });
+    });
+    appearance->setObjectName("themePreferencesAction");
+    auto* shortcuts = ui->menuHelp->addAction(tr("Keyboard Shortcuts…"), this, &MainWindow::showKeyboardShortcuts);
+    shortcuts->setObjectName("keyboardShortcutsAction");
+    shortcuts->setShortcut(QKeySequence(QStringLiteral("Ctrl+H")));
+
     _save_as_action = new QAction(tr("Export XML…"), this);
     _create_project_action = new QAction(tr("Create Project…"), this);
     ui->menuLoad->insertAction(ui->actionClear, _save_as_action);
@@ -201,6 +213,103 @@ void MainWindow::setupWorkspaceTools()
     for (auto* dock : {_xml_dock, _search_dock, _project_dock, _compare_dock})
     {
         connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::scheduleWorkspaceUpdate);
+    }
+    applyAppearance(WorkbenchTheme::savedColors());
+}
+
+void MainWindow::showKeyboardShortcuts()
+{
+    QDialog dialog(this);
+    dialog.setObjectName("keyboardShortcutsDialog");
+    dialog.setWindowTitle(tr("Keyboard Shortcuts"));
+    dialog.resize(510, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QTreeWidget(&dialog);
+    list->setObjectName("keyboardShortcutsList");
+    list->setHeaderLabels({tr("Action"), tr("Shortcut")});
+    list->setRootIsDecorated(false);
+    list->setAlternatingRowColors(true);
+    layout->addWidget(list, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    QMap<QString, QString> entries;
+    for (auto* action : findChildren<QAction*>())
+    {
+        if (!action->shortcut().isEmpty() && !action->text().isEmpty())
+        {
+            entries.insert(action->text().remove('&'), action->shortcut().toString(QKeySequence::NativeText));
+        }
+    }
+    for (auto* shortcut : findChildren<QShortcut*>())
+    {
+        const auto description = shortcut->property("shortcutDescription").toString();
+        if (!description.isEmpty())
+        {
+            entries.insert(description, shortcut->key().toString(QKeySequence::NativeText));
+        }
+    }
+    entries.insert(tr("Copy selected node"), QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText));
+    entries.insert(tr("Paste copied node"), QKeySequence(QKeySequence::Paste).toString(QKeySequence::NativeText));
+    for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry)
+    {
+        new QTreeWidgetItem(list, {entry.key(), entry.value()});
+    }
+    list->resizeColumnToContents(0);
+    dialog.exec();
+}
+
+void MainWindow::applyAppearance(const WorkbenchTheme::Colors& colors)
+{
+    WorkbenchTheme::applyPalette(colors);
+    _canvas_color = colors.canvas;
+    _comparison_view->setBackgroundBrush(_canvas_color);
+    const auto previousNode = QtNodes::NodeStyle::defaultStyle();
+    const auto previousConnection = QtNodes::ConnectionStyle::defaultStyle();
+    auto nodeStyle = previousNode;
+    nodeStyle.GradientColor0 = colors.node.lighter(115);
+    nodeStyle.GradientColor1 = colors.node;
+    nodeStyle.GradientColor2 = colors.node;
+    nodeStyle.GradientColor3 = colors.node.darker(110);
+    nodeStyle.SelectedBoundaryColor = colors.accent;
+    auto connectionStyle = previousConnection;
+    connectionStyle.NormalColor = colors.connection;
+    connectionStyle.SelectedColor = colors.accent;
+    QtNodes::NodeStyle::setNodeStyle(nodeStyle);
+    QtNodes::ConnectionStyle::setConnectionStyle(connectionStyle);
+
+    const auto themedColors = {&QtNodes::NodeStyle::GradientColor0, &QtNodes::NodeStyle::GradientColor1,
+                              &QtNodes::NodeStyle::GradientColor2, &QtNodes::NodeStyle::GradientColor3,
+                              &QtNodes::NodeStyle::SelectedBoundaryColor};
+    for (const auto& [name, tab] : _tab_info)
+    {
+        tab->view()->setBackgroundBrush(_canvas_color);
+        for (const auto& [id, node] : tab->scene()->nodes())
+        {
+            auto* model = node->nodeDataModel();
+            auto style = model->nodeStyle();
+            for (const auto field : themedColors)
+            {
+                if (style.*field == previousNode.*field)
+                {
+                    style.*field = nodeStyle.*field;
+                }
+            }
+            model->setNodeStyle(style);
+            node->nodeGraphicsObject().update();
+        }
+        for (const auto& [id, line] : tab->scene()->connections())
+        {
+            auto style = line->style();
+            if (style.NormalColor == previousConnection.NormalColor)
+            {
+                style.NormalColor = connectionStyle.NormalColor;
+            }
+            style.SelectedColor = connectionStyle.SelectedColor;
+            line->setStyle(style);
+            line->connectionGraphicsObject().update();
+        }
     }
 }
 

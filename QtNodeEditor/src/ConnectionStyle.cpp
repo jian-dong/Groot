@@ -14,6 +14,16 @@
 
 using QtNodes::ConnectionStyle;
 
+void ConnectionStyle::setConnectionStyle(const ConnectionStyle& style)
+{
+  StyleCollection::setConnectionStyle(style);
+}
+
+const ConnectionStyle& ConnectionStyle::defaultStyle()
+{
+  return StyleCollection::connectionStyle();
+}
+
 inline void initResources() { Q_INIT_RESOURCE(resources); }
 
 ConnectionStyle::

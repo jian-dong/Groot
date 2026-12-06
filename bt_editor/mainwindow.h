@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QColor>
 #include <QDebug>
 #include <nodes/Node>
 #include <QTreeWidgetItem>
@@ -28,6 +29,8 @@ class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QTreeWidget;
+
+namespace WorkbenchTheme { struct Colors; }
 
 #ifdef ZMQ_FOUND
 #include "sidepanel_monitor.h"
@@ -175,6 +178,8 @@ private:
     void loadTreeFileAsync(const QString& path);
     bool applyTreeProject(std::shared_ptr<TreeProject> project, QString* error);
     void setupWorkspaceTools();
+    void showKeyboardShortcuts();
+    void applyAppearance(const WorkbenchTheme::Colors& colors);
     void updateWorkspaceTools();
     void scheduleWorkspaceUpdate();
     void refreshSearchResults();
@@ -262,6 +267,7 @@ private:
     QComboBox* _comparison_tree = nullptr;
     QGraphicsView* _comparison_view = nullptr;
     QTreeWidget* _project_files = nullptr;
+    QColor _canvas_color;
     QAction* _save_as_action = nullptr;
     QAction* _create_project_action = nullptr;
     QTimer* _workspace_timer = nullptr;

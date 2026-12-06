@@ -12,6 +12,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QImageReader>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -46,8 +48,81 @@ private slots:
     void multiFileEditor();
     void openProjectFromDialog();
     void projectProtectsExternalChanges();
+    void themeAndShortcuts();
     void largeTree();
 };
+
+void WorkspaceTest::themeAndShortcuts()
+{
+    QSettings settings;
+    const auto previousPreset = settings.value("Appearance/preset");
+    const auto previousColors = settings.value("Appearance/customColors");
+    MainWindow window(GraphicMode::EDITOR);
+    window.show();
+    auto* theme = window.findChild<QAction*>("themePreferencesAction");
+    auto* shortcuts = window.findChild<QAction*>("keyboardShortcutsAction");
+    QVERIFY(theme && shortcuts);
+    const auto original = window.currentTabInfo()->view()->backgroundBrush().color();
+    auto selectPreset = [](const QString& name, bool accept) {
+        QTimer::singleShot(0, qApp, [=] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (dialog)
+            {
+                if (auto* combo = dialog->findChild<QComboBox*>("themePreset"))
+                {
+                    combo->setCurrentText(name);
+                }
+                dialog->done(accept ? QDialog::Accepted : QDialog::Rejected);
+            }
+        });
+    };
+    selectPreset("Darker", false);
+    theme->trigger();
+    QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(), original);
+    selectPreset("Light", true);
+    theme->trigger();
+    QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(), QColor("#e7edf4"));
+
+    QTimer::singleShot(0, &window, [] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        {
+            if (auto* canvas = dialog->findChild<QLineEdit*>("themeColor4"))
+            {
+                canvas->selectAll();
+                QTest::keyClicks(canvas, "#172d4a");
+            }
+            dialog->accept();
+        }
+    });
+    theme->trigger();
+    QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(), QColor("#172d4a"));
+    QCOMPARE(settings.value("Appearance/preset").toInt(), 4);
+    MainWindow reopened(GraphicMode::EDITOR);
+    QCOMPARE(reopened.currentTabInfo()->view()->backgroundBrush().color(), QColor("#172d4a"));
+    if (previousPreset.isValid()) settings.setValue("Appearance/preset", previousPreset);
+    else settings.remove("Appearance/preset");
+    if (previousColors.isValid()) settings.setValue("Appearance/customColors", previousColors);
+    else settings.remove("Appearance/customColors");
+
+    QStringList shortcutsShown;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+        {
+            if (auto* list = dialog->findChild<QTreeWidget*>("keyboardShortcutsList"))
+            {
+                for (int i = 0; i < list->topLevelItemCount(); ++i)
+                {
+                    shortcutsShown.append(list->topLevelItem(i)->text(0));
+                }
+            }
+            dialog->reject();
+        }
+    });
+    shortcuts->trigger();
+    QVERIFY(shortcutsShown.contains("Find Nodes"));
+    QVERIFY(shortcutsShown.contains("Undo"));
+    QVERIFY(shortcutsShown.contains("Keyboard Shortcuts…"));
+}
 
 void WorkspaceTest::multiFileEditor()
 {
@@ -112,6 +187,13 @@ void WorkspaceTest::multiFileEditor()
     QVERIFY(model);
     model->setInstanceName("AfterEdit");
     QTRY_VERIFY(xml->toPlainText().contains("AfterEdit"));
+
+    for (const auto& format : {QByteArray("png"), QByteArray("jpg")})
+    {
+        const auto image = directory.filePath(QStringLiteral("graph.%1").arg(QString::fromLatin1(format)));
+        QVERIFY(step_tab->saveRasterFile(image, format));
+        QVERIFY(!QImageReader(image).read().isNull());
+    }
 
     window.on_actionReplay_mode_triggered();
     QVERIFY(!window.getTabByName("Step"));
