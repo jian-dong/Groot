@@ -1,37 +1,31 @@
 #include "FlowView.hpp"
 
-#include <QtWidgets/QGraphicsScene>
-
-#include <QtGui/QPen>
-#include <QtGui/QBrush>
-#include <QtWidgets/QMenu>
-
-#include <QtCore/QRectF>
-#include <QtCore/QPointF>
-
-#include <QtWidgets>
-
 #include <QDebug>
-#include <iostream>
+#include <QtCore/QPointF>
+#include <QtCore/QRectF>
+#include <QtGui/QBrush>
+#include <QtGui/QPen>
+#include <QtWidgets/QGraphicsScene>
+#include <QtWidgets/QMenu>
+#include <QtWidgets>
 #include <cmath>
+#include <iostream>
 
-#include "FlowScene.hpp"
+#include "ConnectionGraphicsObject.hpp"
 #include "DataModelRegistry.hpp"
+#include "FlowScene.hpp"
 #include "Node.hpp"
 #include "NodeGraphicsObject.hpp"
-#include "ConnectionGraphicsObject.hpp"
 #include "StyleCollection.hpp"
 
-using QtNodes::FlowView;
 using QtNodes::FlowScene;
+using QtNodes::FlowView;
 
-FlowView::
-FlowView(QWidget *parent)
-  : QGraphicsView(parent)
-  , _clearSelectionAction(Q_NULLPTR)
-  , _deleteSelectionAction(Q_NULLPTR)
-  , _scene(Q_NULLPTR)
-{
+FlowView::FlowView(QWidget *parent)
+    : QGraphicsView(parent),
+      _clearSelectionAction(Q_NULLPTR),
+      _deleteSelectionAction(Q_NULLPTR),
+      _scene(Q_NULLPTR) {
   setDragMode(QGraphicsView::ScrollHandDrag);
   setRenderHint(QPainter::Antialiasing);
 
@@ -40,7 +34,7 @@ FlowView(QWidget *parent)
   setBackgroundBrush(flowViewStyle.BackgroundColor);
 
   setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
-  //setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
+  // setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
 
   setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -49,37 +43,22 @@ FlowView(QWidget *parent)
 
   setCacheMode(QGraphicsView::CacheBackground);
 
-  //setViewport(new QGLWidget(QGLFormat(QGL::SampleBuffers)));
+  // setViewport(new QGLWidget(QGLFormat(QGL::SampleBuffers)));
 }
 
-
-FlowView::
-FlowView(FlowScene *scene, QWidget *parent)
-  : FlowView(parent)
-{
+FlowView::FlowView(FlowScene *scene, QWidget *parent) : FlowView(parent) {
   setScene(scene);
 }
 
-
-QAction*
-FlowView::
-clearSelectionAction() const
-{
+QAction *FlowView::clearSelectionAction() const {
   return _clearSelectionAction;
 }
 
-
-QAction*
-FlowView::
-deleteSelectionAction() const
-{
+QAction *FlowView::deleteSelectionAction() const {
   return _deleteSelectionAction;
 }
 
-
-void
-FlowView::setScene(FlowScene *scene)
-{
+void FlowView::setScene(FlowScene *scene) {
   _scene = scene;
   QGraphicsView::setScene(_scene);
 
@@ -87,43 +66,38 @@ FlowView::setScene(FlowScene *scene)
   delete _clearSelectionAction;
   _clearSelectionAction = new QAction(QStringLiteral("Clear Selection"), this);
   _clearSelectionAction->setShortcut(Qt::Key_Escape);
-  connect(_clearSelectionAction, &QAction::triggered, _scene, &QGraphicsScene::clearSelection);
+  connect(_clearSelectionAction, &QAction::triggered, _scene,
+          &QGraphicsScene::clearSelection);
   addAction(_clearSelectionAction);
 
   delete _deleteSelectionAction;
-  _deleteSelectionAction = new QAction(QStringLiteral("Delete Selection"), this);
+  _deleteSelectionAction =
+      new QAction(QStringLiteral("Delete Selection"), this);
   _deleteSelectionAction->setShortcut(Qt::Key_Delete);
-  connect(_deleteSelectionAction, &QAction::triggered, this, &FlowView::deleteSelectedNodes);
+  connect(_deleteSelectionAction, &QAction::triggered, this,
+          &FlowView::deleteSelectedNodes);
   addAction(_deleteSelectionAction);
 }
 
-
-void
-FlowView::
-contextMenuEvent(QContextMenuEvent *event)
-{
-  if (itemAt(event->pos()))
-  {
+void FlowView::contextMenuEvent(QContextMenuEvent *event) {
+  if (itemAt(event->pos())) {
     QGraphicsView::contextMenuEvent(event);
     return;
   }
 
   QMenu modelMenu;
-  for (auto* action : actions())
-  {
-    if (action->property("canvasContextMenu").toBool())
-    {
+  for (auto *action : actions()) {
+    if (action->property("canvasContextMenu").toBool()) {
       modelMenu.addAction(action);
     }
   }
-  if (!modelMenu.isEmpty())
-  {
+  if (!modelMenu.isEmpty()) {
     modelMenu.addSeparator();
   }
 
   auto skipText = QStringLiteral("skip me");
 
-  //Add filterbox to the context menu
+  // Add filterbox to the context menu
   auto *txtBox = new QLineEdit(&modelMenu);
 
   txtBox->setPlaceholderText(QStringLiteral("Filter"));
@@ -134,7 +108,7 @@ contextMenuEvent(QContextMenuEvent *event)
 
   modelMenu.addAction(txtBoxAction);
 
-  //Add result treeview to the context menu
+  // Add result treeview to the context menu
   auto *treeView = new QTreeWidget(&modelMenu);
   treeView->header()->close();
 
@@ -143,58 +117,49 @@ contextMenuEvent(QContextMenuEvent *event)
 
   modelMenu.addAction(treeViewAction);
 
-  QMap<QString, QTreeWidgetItem*> topLevelItems;
-  for (auto const &cat : _scene->registry().categories())
-  {
+  QMap<QString, QTreeWidgetItem *> topLevelItems;
+  for (auto const &cat : _scene->registry().categories()) {
     auto item = new QTreeWidgetItem(treeView);
     item->setText(0, cat);
     item->setData(0, Qt::UserRole, skipText);
     topLevelItems[cat] = item;
   }
 
-  for (auto const &assoc : _scene->registry().registeredModelsCategoryAssociation())
-  {
+  for (auto const &assoc :
+       _scene->registry().registeredModelsCategoryAssociation()) {
     auto parent = topLevelItems[assoc.second];
-    auto item   = new QTreeWidgetItem(parent);
+    auto item = new QTreeWidgetItem(parent);
     item->setText(0, assoc.first);
     item->setData(0, Qt::UserRole, assoc.first);
   }
 
   treeView->expandAll();
 
-  connect(treeView, &QTreeWidget::itemClicked, [&](QTreeWidgetItem *item, int)
-  {
+  connect(treeView, &QTreeWidget::itemClicked, [&](QTreeWidgetItem *item, int) {
     QString modelName = item->data(0, Qt::UserRole).toString();
 
-    if (modelName == skipText)
-    {
+    if (modelName == skipText) {
       return;
     }
 
     auto type = _scene->registry().create(modelName);
 
-    if (type)
-    {
+    if (type) {
       QPoint pos = event->pos();
       QPointF posView = this->mapToScene(pos);
-      auto& new_node = _scene->createNode(std::move(type));
+      auto &new_node = _scene->createNode(std::move(type));
       _scene->setNodePosition(new_node, posView);
-    }
-    else
-    {
+    } else {
       qDebug() << "Model not found";
     }
 
     modelMenu.close();
   });
 
-  //Setup filtering
-  connect(txtBox, &QLineEdit::textChanged, [&](const QString &text)
-  {
-    for (auto& topLvlItem : topLevelItems)
-    {
-      for (int i = 0; i < topLvlItem->childCount(); ++i)
-      {
+  // Setup filtering
+  connect(txtBox, &QLineEdit::textChanged, [&](const QString &text) {
+    for (auto &topLvlItem : topLevelItems) {
+      for (int i = 0; i < topLvlItem->childCount(); ++i) {
         auto child = topLvlItem->child(i);
         auto modelName = child->data(0, Qt::UserRole).toString();
         const bool match = (modelName.contains(text, Qt::CaseInsensitive));
@@ -209,15 +174,10 @@ contextMenuEvent(QContextMenuEvent *event)
   modelMenu.exec(event->globalPos());
 }
 
-
-void
-FlowView::
-wheelEvent(QWheelEvent *event)
-{
+void FlowView::wheelEvent(QWheelEvent *event) {
   QPoint delta = event->angleDelta();
 
-  if (delta.y() == 0)
-  {
+  if (delta.y() == 0) {
     event->ignore();
     return;
   }
@@ -230,46 +190,32 @@ wheelEvent(QWheelEvent *event)
     scaleDown();
 }
 
-
-void
-FlowView::
-scaleUp()
-{
-  double const step   = 1.1;
+void FlowView::scaleUp() {
+  double const step = 1.1;
   double const factor = std::pow(step, 1.0);
 
   QTransform t = transform();
 
-  if (t.m11() > 2.0)
-    return;
+  if (t.m11() > 2.0) return;
 
   scale(factor, factor);
 }
 
-
-void
-FlowView::
-scaleDown()
-{
-  double const step   = 1.1;
+void FlowView::scaleDown() {
+  double const step = 1.1;
   double const factor = std::pow(step, -1.0);
 
   scale(factor, factor);
 }
 
-
-void
-FlowView::
-deleteSelectedNodes()
-{
+void FlowView::deleteSelectedNodes() {
   // Delete the selected connections first, ensuring that they won't be
   // automatically deleted when selected nodes are deleted (deleting a node
   // deletes some connections as well)
   startNodeDelete();
 
-  for (QGraphicsItem * item : _scene->selectedItems())
-  {
-    if (auto c = qgraphicsitem_cast<ConnectionGraphicsObject*>(item))
+  for (QGraphicsItem *item : _scene->selectedItems()) {
+    if (auto c = qgraphicsitem_cast<ConnectionGraphicsObject *>(item))
       _scene->deleteConnection(c->connection());
   }
 
@@ -277,22 +223,16 @@ deleteSelectedNodes()
   // Selected connections were already deleted prior to this loop, otherwise
   // qgraphicsitem_cast<NodeGraphicsObject*>(item) could be a use-after-free
   // when a selected connection is deleted by deleting the node.
-  for (QGraphicsItem * item : _scene->selectedItems())
-  {
-    if (auto n = qgraphicsitem_cast<NodeGraphicsObject*>(item))
+  for (QGraphicsItem *item : _scene->selectedItems()) {
+    if (auto n = qgraphicsitem_cast<NodeGraphicsObject *>(item))
       _scene->removeNode(n->node());
   }
 
   finishNodeDelete();
 }
 
-
-void
-FlowView::
-keyPressEvent(QKeyEvent *event)
-{
-  switch (event->key())
-  {
+void FlowView::keyPressEvent(QKeyEvent *event) {
+  switch (event->key()) {
     case Qt::Key_Shift:
       setDragMode(QGraphicsView::RubberBandDrag);
       break;
@@ -304,13 +244,8 @@ keyPressEvent(QKeyEvent *event)
   QGraphicsView::keyPressEvent(event);
 }
 
-
-void
-FlowView::
-keyReleaseEvent(QKeyEvent *event)
-{
-  switch (event->key())
-  {
+void FlowView::keyReleaseEvent(QKeyEvent *event) {
+  switch (event->key()) {
     case Qt::Key_Shift:
       setDragMode(QGraphicsView::ScrollHandDrag);
       break;
@@ -321,74 +256,58 @@ keyReleaseEvent(QKeyEvent *event)
   QGraphicsView::keyReleaseEvent(event);
 }
 
-
-void
-FlowView::
-mousePressEvent(QMouseEvent *event)
-{
+void FlowView::mousePressEvent(QMouseEvent *event) {
   QGraphicsView::mousePressEvent(event);
-  if (event->button() == Qt::LeftButton)
-  {
+  if (event->button() == Qt::LeftButton) {
     _clickPos = mapToScene(event->pos());
   }
 }
 
-
-void
-FlowView::
-mouseMoveEvent(QMouseEvent *event)
-{
+void FlowView::mouseMoveEvent(QMouseEvent *event) {
   QGraphicsView::mouseMoveEvent(event);
-  if (scene()->mouseGrabberItem() == nullptr && event->buttons() == Qt::LeftButton)
-  {
+  if (scene()->mouseGrabberItem() == nullptr &&
+      event->buttons() == Qt::LeftButton) {
     // Make sure shift is not being pressed
-    if ((event->modifiers() & Qt::ShiftModifier) == 0)
-    {
+    if ((event->modifiers() & Qt::ShiftModifier) == 0) {
       QPointF difference = _clickPos - mapToScene(event->pos());
       setSceneRect(sceneRect().translated(difference.x(), difference.y()));
     }
   }
 }
 
-
-void
-FlowView::
-drawBackground(QPainter* painter, const QRectF& r)
-{
+void FlowView::drawBackground(QPainter *painter, const QRectF &r) {
   QGraphicsView::drawBackground(painter, r);
 
-  auto drawGrid =
-    [&](double gridStep)
+  auto drawGrid = [&](double gridStep) {
+    gridStep = 1;
+    QRect windowRect = rect();
+    QPointF tl = mapToScene(windowRect.topLeft());
+    QPointF br = mapToScene(windowRect.bottomRight());
+
+    double left = std::floor(tl.x() / gridStep - 0.5);
+    double right = std::floor(br.x() / gridStep + 1.0);
+    double bottom = std::floor(tl.y() / gridStep - 0.5);
+    double top = std::floor(br.y() / gridStep + 1.0);
+
+    // vertical lines
+    //   for (int xi = int(left); xi <= int(right); ++xi)
     {
-      gridStep = 1;
-      QRect   windowRect = rect();
-      QPointF tl = mapToScene(windowRect.topLeft());
-      QPointF br = mapToScene(windowRect.bottomRight());
+      int xi = 0;
+      QLineF line(xi * gridStep, bottom * gridStep, xi * gridStep,
+                  top * gridStep);
 
-      double left   = std::floor(tl.x() / gridStep - 0.5);
-      double right  = std::floor(br.x() / gridStep + 1.0);
-      double bottom = std::floor(tl.y() / gridStep - 0.5);
-      double top    = std::floor (br.y() / gridStep + 1.0);
+      painter->drawLine(line);
+    }
 
-      // vertical lines
-   //   for (int xi = int(left); xi <= int(right); ++xi)
-      {
-        int xi = 0;
-        QLineF line(xi * gridStep, bottom  * gridStep,
-                    xi * gridStep, top  * gridStep);
-
-        painter->drawLine(line);
-      }
-
-      // horizontal lines
-      //for (int yi = int(bottom); yi <= int(top); ++yi)
-      {
-        int yi = 0;
-        QLineF line(left  * gridStep, yi * gridStep,
-                    right * gridStep, yi * gridStep );
-        painter->drawLine(line);
-      }
-    };
+    // horizontal lines
+    // for (int yi = int(bottom); yi <= int(top); ++yi)
+    {
+      int yi = 0;
+      QLineF line(left * gridStep, yi * gridStep, right * gridStep,
+                  yi * gridStep);
+      painter->drawLine(line);
+    }
+  };
 
   auto const &flowViewStyle = StyleCollection::flowViewStyle();
 
@@ -402,13 +321,7 @@ drawBackground(QPainter* painter, const QRectF& r)
   QPen p(Qt::white, 2.0);
 
   painter->setPen(p);
-  //drawGrid(150);
+  // drawGrid(150);
 }
 
-
-FlowScene *
-FlowView::
-scene()
-{
-  return _scene;
-}
+FlowScene *FlowView::scene() { return _scene; }

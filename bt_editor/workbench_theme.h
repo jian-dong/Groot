@@ -1,22 +1,19 @@
 #pragma once
 
 #include <QColor>
-
 #include <functional>
 
 class QWidget;
 
-namespace WorkbenchTheme
-{
-struct Colors
-{
-    QColor window;
-    QColor panel;
-    QColor text;
-    QColor accent;
-    QColor canvas;
-    QColor node;
-    QColor connection;
+namespace WorkbenchTheme {
+struct Colors {
+  QColor window;
+  QColor panel;
+  QColor text;
+  QColor accent;
+  QColor canvas;
+  QColor node;
+  QColor connection;
 };
 
 Colors savedColors();

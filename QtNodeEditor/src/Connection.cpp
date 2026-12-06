@@ -1,105 +1,80 @@
 #include "Connection.hpp"
 
+#include <QtGlobal>
+#include <QtWidgets/QtWidgets>
 #include <cmath>
 #include <utility>
 
-#include <QtWidgets/QtWidgets>
-#include <QtGlobal>
-
-#include "Node.hpp"
-#include "FlowScene.hpp"
-#include "FlowView.hpp"
-
-#include "NodeGeometry.hpp"
-#include "NodeGraphicsObject.hpp"
-#include "NodeDataModel.hpp"
-
-#include "ConnectionState.hpp"
 #include "ConnectionGeometry.hpp"
 #include "ConnectionGraphicsObject.hpp"
+#include "ConnectionState.hpp"
+#include "FlowScene.hpp"
+#include "FlowView.hpp"
+#include "Node.hpp"
+#include "NodeDataModel.hpp"
+#include "NodeGeometry.hpp"
+#include "NodeGraphicsObject.hpp"
 #include "StyleCollection.hpp"
 
 using QtNodes::Connection;
-using QtNodes::PortType;
-using QtNodes::PortIndex;
+using QtNodes::ConnectionGeometry;
+using QtNodes::ConnectionGraphicsObject;
 using QtNodes::ConnectionState;
 using QtNodes::Node;
 using QtNodes::NodeData;
 using QtNodes::NodeDataType;
-using QtNodes::ConnectionGraphicsObject;
-using QtNodes::ConnectionGeometry;
+using QtNodes::PortIndex;
+using QtNodes::PortType;
 using QtNodes::TypeConverter;
 
-Connection::
-Connection(PortType portType,
-           Node& node,
-           PortIndex portIndex)
-  : _uid(QUuid::createUuid())
-  , _style(QtNodes::StyleCollection::connectionStyle())
-  , _outPortIndex(INVALID)
-  , _inPortIndex(INVALID)
-  , _connectionState()
-{
+Connection::Connection(PortType portType, Node& node, PortIndex portIndex)
+    : _uid(QUuid::createUuid()),
+      _style(QtNodes::StyleCollection::connectionStyle()),
+      _outPortIndex(INVALID),
+      _inPortIndex(INVALID),
+      _connectionState() {
   setNodeToPort(node, portType, portIndex);
 
   setRequiredPort(oppositePort(portType));
 }
 
-
-Connection::
-Connection(Node& nodeIn,
-           PortIndex portIndexIn,
-           Node& nodeOut,
-           PortIndex portIndexOut,
-           TypeConverter typeConverter)
-  : _uid(QUuid::createUuid())
-  , _outNode(&nodeOut)
-  , _inNode(&nodeIn)
-  , _outPortIndex(portIndexOut)
-  , _inPortIndex(portIndexIn)
-  , _connectionState()
-  , _converter(std::move(typeConverter))
-{
+Connection::Connection(Node& nodeIn, PortIndex portIndexIn, Node& nodeOut,
+                       PortIndex portIndexOut, TypeConverter typeConverter)
+    : _uid(QUuid::createUuid()),
+      _outNode(&nodeOut),
+      _inNode(&nodeIn),
+      _outPortIndex(portIndexOut),
+      _inPortIndex(portIndexIn),
+      _connectionState(),
+      _converter(std::move(typeConverter)) {
   setNodeToPort(nodeIn, PortType::In, portIndexIn);
   setNodeToPort(nodeOut, PortType::Out, portIndexOut);
 }
 
-
-Connection::
-~Connection()
-{
+Connection::~Connection() {
   propagateEmptyData();
 
-  if (_inNode)
-  {
+  if (_inNode) {
     _inNode->nodeGraphicsObject().update();
   }
 
-  if (_outNode)
-  {
+  if (_outNode) {
     _outNode->nodeGraphicsObject().update();
   }
 }
 
-
-QJsonObject
-Connection::
-save() const
-{
+QJsonObject Connection::save() const {
   QJsonObject connectionJson;
 
-  if (_inNode && _outNode)
-  {
+  if (_inNode && _outNode) {
     connectionJson["in_id"] = _inNode->id().toString();
     connectionJson["in_index"] = _inPortIndex;
 
     connectionJson["out_id"] = _outNode->id().toString();
     connectionJson["out_index"] = _outPortIndex;
 
-    if (_converter)
-    {
-      auto getTypeJson = [this](PortType type)
-      {
+    if (_converter) {
+      auto getTypeJson = [this](PortType type) {
         QJsonObject typeJson;
         NodeDataType nodeType = this->dataType(type);
         typeJson["id"] = nodeType.id;
@@ -120,30 +95,19 @@ save() const
   return connectionJson;
 }
 
+QUuid Connection::id() const { return _uid; }
 
-QUuid
-Connection::
-id() const
-{
-  return _uid;
-}
-
-
-void
-Connection::
-setRequiredPort(PortType dragging)
-{
+void Connection::setRequiredPort(PortType dragging) {
   _connectionState.setRequiredPort(dragging);
 
-  switch (dragging)
-  {
+  switch (dragging) {
     case PortType::Out:
-      _outNode      = nullptr;
+      _outNode = nullptr;
       _outPortIndex = INVALID;
       break;
 
     case PortType::In:
-      _inNode      = nullptr;
+      _inNode = nullptr;
       _inPortIndex = INVALID;
       break;
 
@@ -152,19 +116,12 @@ setRequiredPort(PortType dragging)
   }
 }
 
-
-PortType
-Connection::
-requiredPort() const
-{
+PortType Connection::requiredPort() const {
   return _connectionState.requiredPort();
 }
 
-
-void
-Connection::
-setGraphicsObject(std::unique_ptr<ConnectionGraphicsObject>&& graphics)
-{
+void Connection::setGraphicsObject(
+    std::unique_ptr<ConnectionGraphicsObject>&& graphics) {
   _connectionGraphicsObject = std::move(graphics);
 
   // This function is only called when the ConnectionGraphicsObject
@@ -174,21 +131,17 @@ setGraphicsObject(std::unique_ptr<ConnectionGraphicsObject>&& graphics)
   // By moving the whole object to the Node Port position
   // we position both connection ends correctly.
 
-  if (requiredPort() != PortType::None)
-  {
-
+  if (requiredPort() != PortType::None) {
     PortType attachedPort = oppositePort(requiredPort());
 
     PortIndex attachedPortIndex = getPortIndex(attachedPort);
 
     auto node = getNode(attachedPort);
 
-    QTransform nodeSceneTransform =
-      node->nodeGraphicsObject().sceneTransform();
+    QTransform nodeSceneTransform = node->nodeGraphicsObject().sceneTransform();
 
-    QPointF pos = node->nodeGeometry().portScenePosition(attachedPortIndex,
-                                                         attachedPort,
-                                                         nodeSceneTransform);
+    QPointF pos = node->nodeGeometry().portScenePosition(
+        attachedPortIndex, attachedPort, nodeSceneTransform);
 
     _connectionGraphicsObject->setPos(pos);
   }
@@ -196,16 +149,10 @@ setGraphicsObject(std::unique_ptr<ConnectionGraphicsObject>&& graphics)
   _connectionGraphicsObject->move();
 }
 
-
-
-PortIndex
-Connection::
-getPortIndex(PortType portType) const
-{
+PortIndex Connection::getPortIndex(PortType portType) const {
   PortIndex result = INVALID;
 
-  switch (portType)
-  {
+  switch (portType) {
     case PortType::In:
       result = _inPortIndex;
       break;
@@ -222,13 +169,8 @@ getPortIndex(PortType portType) const
   return result;
 }
 
-
-void
-Connection::
-setNodeToPort(Node& node,
-              PortType portType,
-              PortIndex portIndex)
-{
+void Connection::setNodeToPort(Node& node, PortType portType,
+                               PortIndex portIndex) {
   auto& nodeWeak = getNode(portType);
 
   nodeWeak = &node;
@@ -243,11 +185,7 @@ setNodeToPort(Node& node,
   updated(*this);
 }
 
-
-void
-Connection::
-removeFromNodes() const
-{
+void Connection::removeFromNodes() const {
   if (_inNode)
     _inNode->nodeState().eraseConnection(PortType::In, _inPortIndex, id());
 
@@ -255,53 +193,26 @@ removeFromNodes() const
     _outNode->nodeState().eraseConnection(PortType::Out, _outPortIndex, id());
 }
 
-
-ConnectionGraphicsObject&
-Connection::
-connectionGraphicsObject() const
-{
+ConnectionGraphicsObject& Connection::connectionGraphicsObject() const {
   return *_connectionGraphicsObject;
 }
 
+ConnectionState& Connection::connectionState() { return _connectionState; }
 
-ConnectionState&
-Connection::
-connectionState()
-{
+ConnectionState const& Connection::connectionState() const {
   return _connectionState;
 }
 
-
-ConnectionState const&
-Connection::
-connectionState() const
-{
-  return _connectionState;
-}
-
-
-ConnectionGeometry&
-Connection::
-connectionGeometry()
-{
+ConnectionGeometry& Connection::connectionGeometry() {
   return _connectionGeometry;
 }
 
-
-ConnectionGeometry const&
-Connection::
-connectionGeometry() const
-{
+ConnectionGeometry const& Connection::connectionGeometry() const {
   return _connectionGeometry;
 }
 
-
-Node*
-Connection::
-getNode(PortType portType) const
-{
-  switch (portType)
-  {
+Node* Connection::getNode(PortType portType) const {
+  switch (portType) {
     case PortType::In:
       return _inNode;
       break;
@@ -317,13 +228,8 @@ getNode(PortType portType) const
   return nullptr;
 }
 
-
-Node*&
-Connection::
-getNode(PortType portType)
-{
-  switch (portType)
-  {
+Node*& Connection::getNode(PortType portType) {
+  switch (portType) {
     case PortType::In:
       return _inNode;
       break;
@@ -339,11 +245,7 @@ getNode(PortType portType)
   Q_UNREACHABLE();
 }
 
-
-void
-Connection::
-clearNode(PortType portType)
-{
+void Connection::clearNode(PortType portType) {
   getNode(portType) = nullptr;
 
   if (portType == PortType::In)
@@ -352,41 +254,27 @@ clearNode(PortType portType)
     _outPortIndex = INVALID;
 }
 
-
-NodeDataType
-Connection::
-dataType(PortType portType) const
-{
-  if (_inNode && _outNode)
-  {
-    auto const & model = (portType == PortType::In) ?
-                        _inNode->nodeDataModel() :
-                        _outNode->nodeDataModel();
-    PortIndex index = (portType == PortType::In) ? 
-                      _inPortIndex :
-                      _outPortIndex;
+NodeDataType Connection::dataType(PortType portType) const {
+  if (_inNode && _outNode) {
+    auto const& model = (portType == PortType::In) ? _inNode->nodeDataModel()
+                                                   : _outNode->nodeDataModel();
+    PortIndex index = (portType == PortType::In) ? _inPortIndex : _outPortIndex;
 
     return model->dataType(portType, index);
-  }
-  else 
-  {
+  } else {
     Node* validNode;
     PortIndex index = INVALID;
 
-    if ((validNode = _inNode))
-    {
-      index    = _inPortIndex;
+    if ((validNode = _inNode)) {
+      index = _inPortIndex;
       portType = PortType::In;
-    }
-    else if ((validNode = _outNode))
-    {
-      index    = _outPortIndex;
+    } else if ((validNode = _outNode)) {
+      index = _outPortIndex;
       portType = PortType::Out;
     }
 
-    if (validNode)
-    {
-      auto const &model = validNode->nodeDataModel();
+    if (validNode) {
+      auto const& model = validNode->nodeDataModel();
 
       return model->dataType(portType, index);
     }
@@ -395,23 +283,13 @@ dataType(PortType portType) const
   Q_UNREACHABLE();
 }
 
-
-void
-Connection::
-setTypeConverter(TypeConverter converter)
-{
+void Connection::setTypeConverter(TypeConverter converter) {
   _converter = std::move(converter);
 }
 
-
-void
-Connection::
-propagateData(std::shared_ptr<NodeData> nodeData) const
-{
-  if (_inNode)
-  {
-    if (_converter)
-    {
+void Connection::propagateData(std::shared_ptr<NodeData> nodeData) const {
+  if (_inNode) {
+    if (_converter) {
       nodeData = _converter(nodeData);
     }
 
@@ -419,11 +297,7 @@ propagateData(std::shared_ptr<NodeData> nodeData) const
   }
 }
 
-
-void
-Connection::
-propagateEmptyData() const
-{
+void Connection::propagateEmptyData() const {
   std::shared_ptr<NodeData> emptyData;
 
   propagateData(emptyData);

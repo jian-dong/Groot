@@ -5,33 +5,27 @@
 #include "Export.hpp"
 #include "Style.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
-class NODE_EDITOR_PUBLIC ConnectionStyle : public Style
-{
-public:
-
+class NODE_EDITOR_PUBLIC ConnectionStyle : public Style {
+ public:
   ConnectionStyle();
 
   ConnectionStyle(QString jsonText);
 
-public:
-
+ public:
   static void setConnectionStyle(QString jsonText);
   static void setConnectionStyle(const ConnectionStyle& style);
   static const ConnectionStyle& defaultStyle();
 
-private:
-
+ private:
   void loadJsonText(QString jsonText) override;
 
   void loadJsonFile(QString fileName) override;
 
-  void loadJsonFromByteArray(QByteArray const &byteArray) override;
+  void loadJsonFromByteArray(QByteArray const& byteArray) override;
 
-public:
-
+ public:
   QColor constructionColor() const;
   QColor normalColor() const;
   QColor normalColor(QString typeId) const;
@@ -57,4 +51,4 @@ public:
 
   bool UseDataDefinedColors;
 };
-}
+}  // namespace QtNodes

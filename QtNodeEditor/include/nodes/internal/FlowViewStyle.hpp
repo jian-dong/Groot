@@ -5,33 +5,27 @@
 #include "Export.hpp"
 #include "Style.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
-class NODE_EDITOR_PUBLIC FlowViewStyle : public Style
-{
-public:
-
+class NODE_EDITOR_PUBLIC FlowViewStyle : public Style {
+ public:
   FlowViewStyle();
 
   FlowViewStyle(QString jsonText);
 
-public:
-
+ public:
   static void setStyle(QString jsonText);
 
-private:
-
+ private:
   void loadJsonText(QString jsonText) override;
 
   void loadJsonFile(QString fileName) override;
 
   void loadJsonFromByteArray(QByteArray const &byteArray) override;
 
-public:
-
+ public:
   QColor BackgroundColor;
   QColor FineGridColor;
   QColor CoarseGridColor;
 };
-}
+}  // namespace QtNodes

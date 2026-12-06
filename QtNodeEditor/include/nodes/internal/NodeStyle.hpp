@@ -5,33 +5,27 @@
 #include "Export.hpp"
 #include "Style.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
-class NODE_EDITOR_PUBLIC NodeStyle : public Style
-{
-public:
-
+class NODE_EDITOR_PUBLIC NodeStyle : public Style {
+ public:
   NodeStyle();
 
   NodeStyle(QString jsonText);
 
-public:
-
+ public:
   static void setNodeStyle(QString jsonText);
   static void setNodeStyle(const NodeStyle& style);
   static const NodeStyle& defaultStyle();
 
-private:
-
+ private:
   void loadJsonText(QString jsonText) override;
 
   void loadJsonFile(QString fileName) override;
 
-  void loadJsonFromByteArray(QByteArray const &byteArray) override;
+  void loadJsonFromByteArray(QByteArray const& byteArray) override;
 
-public:
-
+ public:
   QColor NormalBoundaryColor;
   QColor SelectedBoundaryColor;
   QColor GradientColor0;
@@ -55,4 +49,4 @@ public:
 
   float Opacity;
 };
-}
+}  // namespace QtNodes

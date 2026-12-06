@@ -1,61 +1,38 @@
 #pragma once
 
-#include <utility>
 #include <QtCore/QUuid>
+#include <utility>
 
-namespace QtNodes
-{
+namespace QtNodes {
 
-enum class PortType
-{
-  None,
-  In,
-  Out
-};
+enum class PortType { None, In, Out };
 
-enum class PortLayout
-{
-  Horizontal,
-  Vertical
-};
+enum class PortLayout { Horizontal, Vertical };
 
 static const int INVALID = -1;
 
 using PortIndex = int;
 
-struct Port
-{
+struct Port {
   PortType type;
 
   PortIndex index;
 
-  Port()
-    : type(PortType::None)
-    , index(INVALID)
-  {}
+  Port() : type(PortType::None), index(INVALID) {}
 
-  Port(PortType t, PortIndex i)
-    : type(t)
-    , index(i)
-  {}
+  Port(PortType t, PortIndex i) : type(t), index(i) {}
 
-  bool
-  indexIsValid() { return index != INVALID; }
+  bool indexIsValid() { return index != INVALID; }
 
-  bool
-  portTypeIsValid() { return type != PortType::None; }
+  bool portTypeIsValid() { return type != PortType::None; }
 };
 
-//using PortAddress = std::pair<QUuid, PortIndex>;
+// using PortAddress = std::pair<QUuid, PortIndex>;
 
-inline
-PortType
-oppositePort(PortType port)
-{
+inline PortType oppositePort(PortType port) {
   PortType result = PortType::None;
 
-  switch (port)
-  {
+  switch (port) {
     case PortType::In:
       result = PortType::Out;
       break;
@@ -70,4 +47,4 @@ oppositePort(PortType port)
 
   return result;
 }
-}
+}  // namespace QtNodes

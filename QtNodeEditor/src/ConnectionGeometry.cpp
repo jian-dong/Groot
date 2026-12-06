@@ -5,37 +5,26 @@
 #include "StyleCollection.hpp"
 
 using QtNodes::ConnectionGeometry;
-using QtNodes::PortType;
 using QtNodes::PortLayout;
+using QtNodes::PortType;
 
-ConnectionGeometry::
-ConnectionGeometry()
-  : _in(0, 0)
-  , _out(0, 0)
-  //, _animationPhase(0)
-  , _lineWidth(3.0)
-  , _hovered(false)
-  , _ports_layout( PortLayout::Horizontal )
-{ }
+ConnectionGeometry::ConnectionGeometry()
+    : _in(0, 0),
+      _out(0, 0)
+      //, _animationPhase(0)
+      ,
+      _lineWidth(3.0),
+      _hovered(false),
+      _ports_layout(PortLayout::Horizontal) {}
 
-QPointF const&
-ConnectionGeometry::
-getEndPoint(PortType portType) const
-{
+QPointF const& ConnectionGeometry::getEndPoint(PortType portType) const {
   Q_ASSERT(portType != PortType::None);
 
-  return (portType == PortType::Out ?
-          _out :
-          _in);
+  return (portType == PortType::Out ? _out : _in);
 }
 
-
-void
-ConnectionGeometry::
-setEndPoint(PortType portType, QPointF const& point)
-{
-  switch (portType)
-  {
+void ConnectionGeometry::setEndPoint(PortType portType, QPointF const& point) {
+  switch (portType) {
     case PortType::Out:
       _out = point;
       break;
@@ -49,13 +38,9 @@ setEndPoint(PortType portType, QPointF const& point)
   }
 }
 
-
-void
-ConnectionGeometry::
-moveEndPoint(PortType portType, QPointF const &offset)
-{
-  switch (portType)
-  {
+void ConnectionGeometry::moveEndPoint(PortType portType,
+                                      QPointF const& offset) {
+  switch (portType) {
     case PortType::Out:
       _out += offset;
       break;
@@ -69,19 +54,14 @@ moveEndPoint(PortType portType, QPointF const &offset)
   }
 }
 
-
-QRectF
-ConnectionGeometry::
-boundingRect() const
-{
+QRectF ConnectionGeometry::boundingRect() const {
   auto points = pointsC1C2();
 
   QRectF basicRect = QRectF(_out, _in).normalized();
 
   QRectF c1c2Rect = QRectF(points.first, points.second).normalized();
 
-  auto const &connectionStyle =
-    StyleCollection::connectionStyle();
+  auto const& connectionStyle = StyleCollection::connectionStyle();
 
   float const diam = connectionStyle.pointDiameter();
 
@@ -95,14 +75,10 @@ boundingRect() const
   return commonRect;
 }
 
-
-std::pair<QPointF, QPointF>
-ConnectionGeometry::
-pointsC1C2() const
-{
-  double distance = ( _ports_layout == PortLayout::Horizontal ) ?
-        (_in.x() - _out.x()) :
-        (_in.y() - _out.y());
+std::pair<QPointF, QPointF> ConnectionGeometry::pointsC1C2() const {
+  double distance = (_ports_layout == PortLayout::Horizontal)
+                        ? (_in.x() - _out.x())
+                        : (_in.y() - _out.y());
 
   double defaultOffset = 50;
 
@@ -110,33 +86,24 @@ pointsC1C2() const
   double offset = 0;
   double ratio1 = 0.5;
 
-  if (distance <= 0)
-  {
+  if (distance <= 0) {
     offset = -minimum;
     ratio1 = 1.0;
   }
 
-  QPointF c1,c2;
-  if( _ports_layout == PortLayout::Horizontal )
-  {
-    c1 = QPointF(_out.x() + minimum * ratio1,
-                 _out.y() + offset);
+  QPointF c1, c2;
+  if (_ports_layout == PortLayout::Horizontal) {
+    c1 = QPointF(_out.x() + minimum * ratio1, _out.y() + offset);
 
-    c2 = QPointF(_in.x() - minimum * ratio1,
-                 _in.y() + offset);
-  }
-  else
-  {
-    c1 = QPointF(_out.x() + offset,
-                 _out.y() + minimum * ratio1);
+    c2 = QPointF(_in.x() - minimum * ratio1, _in.y() + offset);
+  } else {
+    c1 = QPointF(_out.x() + offset, _out.y() + minimum * ratio1);
 
-    c2 = QPointF(_in.x() + offset,
-                 _in.y() - minimum * ratio1);
+    c2 = QPointF(_in.x() + offset, _in.y() - minimum * ratio1);
   }
   return std::make_pair(c1, c2);
 }
 
-void ConnectionGeometry::setPortLayout(QtNodes::PortLayout layout)
-{
+void ConnectionGeometry::setPortLayout(QtNodes::PortLayout layout) {
   _ports_layout = layout;
 }

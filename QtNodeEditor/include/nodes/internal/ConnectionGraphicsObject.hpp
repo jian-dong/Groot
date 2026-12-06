@@ -1,13 +1,11 @@
 #pragma once
 
 #include <QtCore/QUuid>
-
 #include <QtWidgets/QGraphicsObject>
 
 class QGraphicsSceneMouseEvent;
 
-namespace QtNodes
-{
+namespace QtNodes {
 
 class FlowScene;
 class Connection;
@@ -15,78 +13,53 @@ class ConnectionGeometry;
 class Node;
 
 /// Graphic Object for connection. Adds itself to scene
-class ConnectionGraphicsObject
-  : public QGraphicsObject
-{
+class ConnectionGraphicsObject : public QGraphicsObject {
   Q_OBJECT
 
-public:
+ public:
+  ConnectionGraphicsObject(FlowScene& scene, Connection& connection);
 
-  ConnectionGraphicsObject(FlowScene &scene,
-                           Connection &connection);
-
-  virtual
-  ~ConnectionGraphicsObject();
+  virtual ~ConnectionGraphicsObject();
 
   enum { Type = UserType + 2 };
-  int
-  type() const override { return Type; }
+  int type() const override { return Type; }
 
-public:
+ public:
+  Connection& connection();
 
-  Connection&
-  connection();
+  QRectF boundingRect() const override;
 
-  QRectF
-  boundingRect() const override;
+  QPainterPath shape() const override;
 
-  QPainterPath
-  shape() const override;
-
-  void
-  setGeometryChanged();
+  void setGeometryChanged();
 
   /// Updates the position of both ends
-  void
-  move();
+  void move();
 
-  void
-  lock(bool locked);
+  void lock(bool locked);
 
-protected:
+ protected:
+  void paint(QPainter* painter, QStyleOptionGraphicsItem const* option,
+             QWidget* widget = 0) override;
 
-  void
-  paint(QPainter* painter,
-        QStyleOptionGraphicsItem const* option,
-        QWidget* widget = 0) override;
+  void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
 
-  void
-  mousePressEvent(QGraphicsSceneMouseEvent* event) override;
+  void mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
 
-  void
-  mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
+  void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
 
-  void
-  mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
+  void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
 
-  void
-  hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
+  void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
 
-  void
-  hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
+  void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
 
-  void
-  contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
+ private:
+  void addGraphicsEffect();
 
-private:
-
-  void
-  addGraphicsEffect();
-
-private:
-
-  FlowScene & _scene;
+ private:
+  FlowScene& _scene;
 
   Connection& _connection;
 };
-}
+}  // namespace QtNodes

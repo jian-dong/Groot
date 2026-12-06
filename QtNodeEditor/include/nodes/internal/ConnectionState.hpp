@@ -6,56 +6,42 @@
 
 class QPointF;
 
-namespace QtNodes
-{
+namespace QtNodes {
 
 class Node;
 
 /// Stores currently draggind end.
 /// Remembers last hovered Node.
-class ConnectionState
-{
-public:
-
-  ConnectionState(PortType port = PortType::None)
-    : _requiredPort(port)
-  {}
+class ConnectionState {
+ public:
+  ConnectionState(PortType port = PortType::None) : _requiredPort(port) {}
 
   ConnectionState(const ConnectionState&) = delete;
   ConnectionState operator=(const ConnectionState&) = delete;
 
   ~ConnectionState();
 
-public:
+ public:
+  void setRequiredPort(PortType end) { _requiredPort = end; }
 
-  void setRequiredPort(PortType end)
-  { _requiredPort = end; }
+  PortType requiredPort() const { return _requiredPort; }
 
-  PortType requiredPort() const
-  { return _requiredPort; }
+  bool requiresPort() const { return _requiredPort != PortType::None; }
 
-  bool requiresPort() const
-  { return _requiredPort != PortType::None; }
+  void setNoRequiredPort() { _requiredPort = PortType::None; }
 
-  void setNoRequiredPort()
-  { _requiredPort = PortType::None; }
-
-public:
-
+ public:
   void interactWithNode(Node* node);
 
   void setLastHoveredNode(Node* node);
 
-  Node*
-  lastHoveredNode() const
-  { return _lastHoveredNode; }
+  Node* lastHoveredNode() const { return _lastHoveredNode; }
 
   void resetLastHoveredNode();
 
-private:
-
+ private:
   PortType _requiredPort;
 
   Node* _lastHoveredNode{nullptr};
 };
-}
+}  // namespace QtNodes

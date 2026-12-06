@@ -1,108 +1,79 @@
 #pragma once
 
-
+#include <QtCore/QJsonObject>
 #include <QtCore/QObject>
 #include <QtCore/QUuid>
 
-#include <QtCore/QJsonObject>
-
-#include "PortType.hpp"
-
-#include "Export.hpp"
-#include "NodeState.hpp"
-#include "NodeGeometry.hpp"
-#include "NodeData.hpp"
-#include "NodeGraphicsObject.hpp"
 #include "ConnectionGraphicsObject.hpp"
+#include "Export.hpp"
+#include "NodeData.hpp"
+#include "NodeGeometry.hpp"
+#include "NodeGraphicsObject.hpp"
+#include "NodeState.hpp"
+#include "PortType.hpp"
 #include "Serializable.hpp"
 #include "memory.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
 class Connection;
 class ConnectionState;
 class NodeGraphicsObject;
 class NodeDataModel;
 
-class NODE_EDITOR_PUBLIC Node
-  : public QObject
-  , public Serializable
-{
+class NODE_EDITOR_PUBLIC Node : public QObject, public Serializable {
   Q_OBJECT
 
-public:
-
+ public:
   /// NodeDataModel should be an rvalue and is moved into the Node
-  Node(std::unique_ptr<NodeDataModel> && dataModel);
+  Node(std::unique_ptr<NodeDataModel>&& dataModel);
 
-  virtual
-  ~Node();
+  virtual ~Node();
 
-public:
+ public:
+  QJsonObject save() const override;
 
-  QJsonObject
-  save() const override;
+  void restore(QJsonObject const& json) override;
 
-  void
-  restore(QJsonObject const &json) override;
+ public:
+  QUuid id() const;
 
-public:
+  void reactToPossibleConnection(PortType, NodeDataType const&,
+                                 QPointF const& scenePoint);
 
-  QUuid
-  id() const;
+  void resetReactionToConnection();
 
-  void reactToPossibleConnection(PortType,
-                                 NodeDataType const &,
-                                 QPointF const & scenePoint);
+ public:
+  NodeGraphicsObject const& nodeGraphicsObject() const;
 
-  void
-  resetReactionToConnection();
+  NodeGraphicsObject& nodeGraphicsObject();
 
-public:
+  void setGraphicsObject(std::unique_ptr<NodeGraphicsObject>&& graphics);
 
-  NodeGraphicsObject const &
-  nodeGraphicsObject() const;
+  NodeGeometry& nodeGeometry();
 
-  NodeGraphicsObject &
-  nodeGraphicsObject();
+  NodeGeometry const& nodeGeometry() const;
 
-  void
-  setGraphicsObject(std::unique_ptr<NodeGraphicsObject>&& graphics);
+  NodeState const& nodeState() const;
 
-  NodeGeometry&
-  nodeGeometry();
+  NodeState& nodeState();
 
-  NodeGeometry const&
-  nodeGeometry() const;
+  NodeDataModel* nodeDataModel() const;
 
-  NodeState const &
-  nodeState() const;
-
-  NodeState &
-  nodeState();
-
-  NodeDataModel*
-  nodeDataModel() const;
-
-public slots: // data propagation
+ public slots:  // data propagation
 
   /// Propagates incoming data to the underlying model.
-  void
-  propagateData(std::shared_ptr<NodeData> nodeData,
-                PortIndex inPortIndex) const;
+  void propagateData(std::shared_ptr<NodeData> nodeData,
+                     PortIndex inPortIndex) const;
 
   /// Fetches data from model's OUT #index port
   /// and propagates it to the connection
-  void
-  onDataUpdated(PortIndex index);
+  void onDataUpdated(PortIndex index);
 
   /// update the graphic part if the size of the embeddedwidget changes
-  void
-  onNodeSizeUpdated();
+  void onNodeSizeUpdated();
 
-private:
-
+ private:
   // addressing
 
   QUuid _uid;
@@ -119,4 +90,4 @@ private:
 
   std::unique_ptr<NodeGraphicsObject> _nodeGraphicsObject;
 };
-}
+}  // namespace QtNodes

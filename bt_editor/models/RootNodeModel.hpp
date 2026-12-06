@@ -2,10 +2,10 @@
 
 #include <QtCore/QObject>
 #include <QtWidgets/QLabel>
-
-#include <nodes/NodeDataModel>
 #include <iostream>
 #include <memory>
+#include <nodes/NodeDataModel>
+
 #include "BehaviorTreeNodeModel.hpp"
 
 /*

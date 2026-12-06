@@ -1,133 +1,95 @@
 #pragma once
 
-#include <QtCore/QRectF>
 #include <QtCore/QPointF>
-#include <QtGui/QTransform>
+#include <QtCore/QRectF>
 #include <QtGui/QFontMetrics>
+#include <QtGui/QTransform>
 
-#include "PortType.hpp"
 #include "Export.hpp"
+#include "PortType.hpp"
 #include "memory.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
 class NodeState;
 class NodeDataModel;
 class Node;
 
-class NODE_EDITOR_PUBLIC NodeGeometry
-{
-public:
+class NODE_EDITOR_PUBLIC NodeGeometry {
+ public:
+  NodeGeometry(std::unique_ptr<NodeDataModel> const& dataModel);
 
-  NodeGeometry(std::unique_ptr<NodeDataModel> const &dataModel);
+ public:
+  unsigned int height() const { return _height; }
 
-public:
-  unsigned int
-  height() const { return _height; }
+  void setHeight(unsigned int h) { _height = h; }
 
-  void
-  setHeight(unsigned int h) { _height = h; }
+  unsigned int width() const { return _width; }
 
-  unsigned int
-  width() const { return _width; }
+  void setWidth(unsigned int w) { _width = w; }
 
-  void
-  setWidth(unsigned int w) { _width = w; }
+  unsigned int entryHeight() const { return _entryHeight; }
 
-  unsigned int
-  entryHeight() const { return _entryHeight; }
+  void setEntryHeight(unsigned int h) { _entryHeight = h; }
 
-  void
-  setEntryHeight(unsigned int h) { _entryHeight = h; }
+  unsigned int entryWidth() const { return _entryWidth; }
 
-  unsigned int
-  entryWidth() const { return _entryWidth; }
+  void setEntryWidth(unsigned int w) { _entryWidth = w; }
 
-  void
-  setEntryWidth(unsigned int w) { _entryWidth = w; }
+  unsigned int spacing() const { return _spacing; }
 
-  unsigned int
-  spacing() const { return _spacing; }
+  void setSpacing(unsigned int s) { _spacing = s; }
 
-  void
-  setSpacing(unsigned int s) { _spacing = s; }
+  bool hovered() const { return _hovered; }
 
-  bool
-  hovered() const { return _hovered; }
+  void setHovered(unsigned int h) { _hovered = h; }
 
-  void
-  setHovered(unsigned int h) { _hovered = h; }
+  unsigned int nSources() const;
 
-  unsigned int
-  nSources() const;
+  unsigned int nSinks() const;
 
-  unsigned int
-  nSinks() const;
+  QPointF const& draggingPos() const { return _draggingPos; }
 
-  QPointF const&
-  draggingPos() const
-  { return _draggingPos; }
+  void setDraggingPosition(QPointF const& pos) { _draggingPos = pos; }
 
-  void
-  setDraggingPosition(QPointF const& pos)
-  { _draggingPos = pos; }
+ public:
+  QRectF entryBoundingRect() const;
 
-public:
-
-  QRectF
-  entryBoundingRect() const;
-
-  QRectF
-  boundingRect() const;
+  QRectF boundingRect() const;
 
   /// Updates size unconditionally
-  void
-  recalculateSize() const;
+  void recalculateSize() const;
 
   /// Updates size if the QFontMetrics is changed
-  void
-  recalculateSize(QFont const &font) const;
+  void recalculateSize(QFont const& font) const;
 
   // TODO removed default QTransform()
-  QPointF
-  portScenePosition(PortIndex index,
-                    PortType portType,
-                    QTransform const & t = QTransform()) const;
+  QPointF portScenePosition(PortIndex index, PortType portType,
+                            QTransform const& t = QTransform()) const;
 
-  PortIndex
-  checkHitScenePoint(PortType portType,
-                     QPointF point,
-                     QTransform const & t = QTransform()) const;
+  PortIndex checkHitScenePoint(PortType portType, QPointF point,
+                               QTransform const& t = QTransform()) const;
 
-  QRect
-  resizeRect() const;
+  QRect resizeRect() const;
 
   /// Returns the position of a widget on the Node surface
-  QPointF
-  widgetPosition() const;
+  QPointF widgetPosition() const;
 
-  unsigned int
-  validationHeight() const;
+  unsigned int validationHeight() const;
 
-  unsigned int
-  validationWidth() const;
-  
-  static 
-  QPointF 
-  calculateNodePositionBetweenNodePorts(PortIndex targetPortIndex, PortType targetPort, Node* targetNode,
-                                        PortIndex sourcePortIndex, PortType sourcePort, Node* sourceNode,
-                                        Node& newNode);
+  unsigned int validationWidth() const;
 
-  void setPortLayout( PortLayout layout);
+  static QPointF calculateNodePositionBetweenNodePorts(
+      PortIndex targetPortIndex, PortType targetPort, Node* targetNode,
+      PortIndex sourcePortIndex, PortType sourcePort, Node* sourceNode,
+      Node& newNode);
 
-private:
+  void setPortLayout(PortLayout layout);
 
-  unsigned int
-  portWidth(PortType portType) const;
+ private:
+  unsigned int portWidth(PortType portType) const;
 
-private:
-
+ private:
   // some variables are mutable because
   // we need to change drawing metrics
   // corresponding to fontMetrics
@@ -145,11 +107,11 @@ private:
 
   QPointF _draggingPos;
 
-  std::unique_ptr<NodeDataModel> const &_dataModel;
+  std::unique_ptr<NodeDataModel> const& _dataModel;
 
   mutable QFontMetrics _fontMetrics;
   mutable QFontMetrics _boldFontMetrics;
 
   PortLayout _ports_layout;
 };
-}
+}  // namespace QtNodes

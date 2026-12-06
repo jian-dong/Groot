@@ -1,149 +1,141 @@
 #pragma once
 
-#include <QObject>
-#include <QLabel>
-#include <QFile>
-#include <QLineEdit>
-#include <QFormLayout>
 #include <QEvent>
-#include <nodes/NodeDataModel>
-#include <iostream>
-#include <memory>
-#include <vector>
-#include <map>
-#include <functional>
+#include <QFile>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QObject>
 #include <QSvgRenderer>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <nodes/NodeDataModel>
 #include <set>
+#include <vector>
+
 #include "bt_editor/bt_editor_base.h"
 #include "bt_editor/utils.h"
 
-using QtNodes::PortType;
-using QtNodes::PortIndex;
 using QtNodes::NodeData;
-using QtNodes::NodeDataType;
 using QtNodes::NodeDataModel;
+using QtNodes::NodeDataType;
+using QtNodes::PortIndex;
+using QtNodes::PortType;
 
 class QMenu;
 
-class BehaviorTreeDataModel : public NodeDataModel
-{
-    Q_OBJECT
+class BehaviorTreeDataModel : public NodeDataModel {
+  Q_OBJECT
 
-public:
-    BehaviorTreeDataModel(const NodeModel &model );
+ public:
+  BehaviorTreeDataModel(const NodeModel& model);
 
-    ~BehaviorTreeDataModel() override;
+  ~BehaviorTreeDataModel() override;
 
-public:
+ public:
+  NodeType nodeType() const;
 
-    NodeType nodeType() const;
+  virtual void setInstanceName(const QString& name);
 
-    virtual void setInstanceName(const QString& name);
+ public:
+  void initWidget();
 
-public:
+  virtual unsigned int nPorts(PortType portType) const override;
 
-    void initWidget();
+  ConnectionPolicy portOutConnectionPolicy(PortIndex) const final;
 
-    virtual unsigned int nPorts(PortType portType) const override;
+  NodeDataType dataType(PortType, PortIndex) const final;
 
-    ConnectionPolicy portOutConnectionPolicy(PortIndex) const final;
+  std::shared_ptr<NodeData> outData(PortIndex port) final;
 
-    NodeDataType dataType(PortType , PortIndex ) const final;
+  void setInData(std::shared_ptr<NodeData>, int) final {}
 
-    std::shared_ptr<NodeData> outData(PortIndex port) final;
+  const QString& registrationName() const;
 
-    void setInData(std::shared_ptr<NodeData>, int) final {}
+  const NodeModel& model() const { return _model; }
 
-    const QString &registrationName() const;
+  QString name() const final { return registrationName(); }
 
-    const NodeModel &model() const { return _model; }
+  const QString& instanceName() const;
 
-    QString name() const final { return registrationName(); }
+  PortsMapping getCurrentPortMapping(bool explicit_only = false) const;
 
-    const QString& instanceName() const;
+  QWidget* embeddedWidget() final { return _main_widget; }
 
-    PortsMapping getCurrentPortMapping(bool explicit_only = false) const;
+  QWidget* parametersWidget() { return _params_widget; }
 
-    QWidget *embeddedWidget() final { return _main_widget; }
+  QJsonObject save() const override;
 
-    QWidget *parametersWidget() { return _params_widget; }
+  void restore(QJsonObject const&) override;
 
-    QJsonObject save() const override;
+  void lock(bool locked);
 
-    void restore(QJsonObject const &) override;
+  void setPortMapping(const QString& port_name, const QString& value);
 
-    void lock(bool locked);
+  void addAttributeActions(QMenu* menu);
+  void setPortValidationEnabled(bool enabled);
 
-    void setPortMapping(const QString& port_name, const QString& value);
+  int UID() const { return _uid; }
 
-    void addAttributeActions(QMenu* menu);
-    void setPortValidationEnabled(bool enabled);
+  bool eventFilter(QObject* obj, QEvent* event) override;
 
-    int UID() const { return _uid; }
+ public slots:
 
-    bool eventFilter(QObject *obj, QEvent *event) override;
+  void updateNodeSize();
 
+  void onHighlightPortValue(QString value);
 
-public slots:
+ protected:
+  QFrame* _main_widget;
+  QFrame* _params_widget;
 
-    void updateNodeSize();
+  QLineEdit* _line_edit_name;
 
-    void onHighlightPortValue(QString value);
+  std::map<QString, QWidget*> _ports_widgets;
+  int16_t _uid;
 
-protected:
+  QFormLayout* _form_layout;
+  QVBoxLayout* _main_layout;
+  QLabel* _caption_label;
+  QFrame* _caption_logo_left;
+  QFrame* _caption_logo_right;
 
-    QFrame*  _main_widget;
-    QFrame*  _params_widget;
+ private:
+  const NodeModel _model;
+  PortsMapping _extra_port_mapping;
+  std::map<QString, QLabel*> _extra_port_rows;
+  bool _validate_ports = true;
+  std::set<QString> _explicit_ports;
+  QString _instance_name;
+  QSvgRenderer* _icon_renderer;
 
-    QLineEdit* _line_edit_name;
+  void readStyle();
+  void editScripts(QWidget* parent);
+  void refreshExtraPortRow(const QString& name);
+  void removeExtraMapping(const QString& name);
+  QString _style_icon;
+  QColor _style_caption_color;
+  QString _style_caption_alias;
 
-    std::map<QString, QWidget*> _ports_widgets;
-    int16_t _uid;
+ signals:
 
-    QFormLayout* _form_layout;
-    QVBoxLayout* _main_layout;
-    QLabel* _caption_label;
-    QFrame* _caption_logo_left;
-    QFrame* _caption_logo_right;
+  void parameterUpdated(QString, QWidget*);
 
-private:
-    const NodeModel _model;
-    PortsMapping _extra_port_mapping;
-    std::map<QString, QLabel*> _extra_port_rows;
-    bool _validate_ports = true;
-    std::set<QString> _explicit_ports;
-    QString _instance_name;
-    QSvgRenderer* _icon_renderer;
+  void instanceNameChanged();
 
-    void readStyle();
-    void editScripts(QWidget* parent);
-    void refreshExtraPortRow(const QString& name);
-    void removeExtraMapping(const QString& name);
-    QString _style_icon;
-    QColor  _style_caption_color;
-    QString  _style_caption_alias;
-
-signals:
-
-    void parameterUpdated(QString, QWidget*);
-
-    void instanceNameChanged();
-
-    void portValueDoubleChicked(QLineEdit* value_port);
-
+  void portValueDoubleChicked(QLineEdit* value_port);
 };
 
+class GrootLineEdit : public QLineEdit {
+  Q_OBJECT
+ public:
+  GrootLineEdit(QWidget* parent = nullptr) : QLineEdit(parent) {}
 
-class GrootLineEdit: public QLineEdit
-{
-    Q_OBJECT
-public:
-    GrootLineEdit(QWidget* parent = nullptr): QLineEdit(parent) {}
-
-    void mouseDoubleClickEvent(QMouseEvent *ev) override;
-    void focusOutEvent(QFocusEvent* ev) override;
-signals:
-    void doubleClicked();
-    void lostFocus();
+  void mouseDoubleClickEvent(QMouseEvent* ev) override;
+  void focusOutEvent(QFocusEvent* ev) override;
+ signals:
+  void doubleClicked();
+  void lostFocus();
 };
-

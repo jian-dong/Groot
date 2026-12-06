@@ -2,127 +2,87 @@
 
 #include <QtWidgets/QWidget>
 
-#include "PortType.hpp"
-#include "NodeData.hpp"
-#include "Serializable.hpp"
-#include "NodeGeometry.hpp"
-#include "NodeStyle.hpp"
-#include "NodePainterDelegate.hpp"
 #include "Export.hpp"
+#include "NodeData.hpp"
+#include "NodeGeometry.hpp"
+#include "NodePainterDelegate.hpp"
+#include "NodeStyle.hpp"
+#include "PortType.hpp"
+#include "Serializable.hpp"
 #include "memory.hpp"
 
-namespace QtNodes
-{
+namespace QtNodes {
 
-enum class NodeValidationState
-{
-  Valid,
-  Warning,
-  Error
-};
+enum class NodeValidationState { Valid, Warning, Error };
 
 class StyleCollection;
 
-class NODE_EDITOR_PUBLIC NodeDataModel
-  : public QObject
-  , public Serializable
-{
+class NODE_EDITOR_PUBLIC NodeDataModel : public QObject, public Serializable {
   Q_OBJECT
 
-public:
-
+ public:
   NodeDataModel();
 
-  virtual
-  ~NodeDataModel() = default;
+  virtual ~NodeDataModel() = default;
 
   /// Name makes this model unique
-  virtual QString
-  name() const = 0;
+  virtual QString name() const = 0;
 
-public:
+ public:
+  QJsonObject save() const override;
 
-  QJsonObject
-  save() const override;
+ public:
+  virtual unsigned int nPorts(PortType portType) const = 0;
 
-public:
+  virtual NodeDataType dataType(PortType portType,
+                                PortIndex portIndex) const = 0;
 
-  virtual
-  unsigned int nPorts(PortType portType) const = 0;
-
-  virtual
-  NodeDataType dataType(PortType portType, PortIndex portIndex) const = 0;
-
-public:
-
-  enum class ConnectionPolicy
-  {
+ public:
+  enum class ConnectionPolicy {
     One,
     Many,
   };
 
-  virtual
-  ConnectionPolicy
-  portOutConnectionPolicy(PortIndex) const
-  {
+  virtual ConnectionPolicy portOutConnectionPolicy(PortIndex) const {
     return ConnectionPolicy::Many;
   }
 
-  NodeStyle const&
-  nodeStyle() const;
+  NodeStyle const& nodeStyle() const;
 
-  void
-  setNodeStyle(NodeStyle const& style);
+  void setNodeStyle(NodeStyle const& style);
 
-public:
-
+ public:
   /// Triggers the algorithm
-  virtual
-  void
-  setInData(std::shared_ptr<NodeData> nodeData,
-            PortIndex port) = 0;
+  virtual void setInData(std::shared_ptr<NodeData> nodeData,
+                         PortIndex port) = 0;
 
-  virtual
-  std::shared_ptr<NodeData>
-  outData(PortIndex port) = 0;
+  virtual std::shared_ptr<NodeData> outData(PortIndex port) = 0;
 
-  virtual
-  QWidget *
-  embeddedWidget() = 0;
+  virtual QWidget* embeddedWidget() = 0;
 
-  virtual
-  bool
-  resizable() const { return false; }
+  virtual bool resizable() const { return false; }
 
-  virtual
-  NodeValidationState
-  validationState() const { return NodeValidationState::Valid; }
+  virtual NodeValidationState validationState() const {
+    return NodeValidationState::Valid;
+  }
 
-  virtual
-  QString
-  validationMessage() const { return QString(""); }
+  virtual QString validationMessage() const { return QString(""); }
 
-  virtual
-  NodePainterDelegate* painterDelegate() const { return nullptr; }
+  virtual NodePainterDelegate* painterDelegate() const { return nullptr; }
 
-signals:
+ signals:
 
-  void
-  dataUpdated(PortIndex index);
+  void dataUpdated(PortIndex index);
 
-  void
-  dataInvalidated(PortIndex index);
+  void dataInvalidated(PortIndex index);
 
-  void
-  computingStarted();
+  void computingStarted();
 
-  void
-  computingFinished();
+  void computingFinished();
 
   void embeddedWidgetSizeUpdated();
 
-private:
-
+ private:
   NodeStyle _nodeStyle;
 };
-}
+}  // namespace QtNodes

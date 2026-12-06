@@ -3,24 +3,21 @@
 
 #include "bt_editor_base.h"
 
-struct RuntimeNodeLocation
-{
-    QString tree;
-    int index;
+struct RuntimeNodeLocation {
+  QString tree;
+  int index;
 };
 
-struct RuntimeSubtree
-{
-    QString name;
-    QString blackboard;
-    AbsBehaviorTree tree;
+struct RuntimeSubtree {
+  QString name;
+  QString blackboard;
+  AbsBehaviorTree tree;
 };
 
-struct RuntimeTree
-{
-    std::vector<RuntimeSubtree> subtrees;
-    std::unordered_map<int, RuntimeNodeLocation> nodes_by_uid;
-    QString library_version;
+struct RuntimeTree {
+  std::vector<RuntimeSubtree> subtrees;
+  std::unordered_map<int, RuntimeNodeLocation> nodes_by_uid;
+  QString library_version;
 };
 
 // Parse the instance XML emitted by Groot2Publisher and FileLogger2.

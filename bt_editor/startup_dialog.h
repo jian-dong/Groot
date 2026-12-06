@@ -3,42 +3,41 @@
 
 #include <QDialog>
 #include <QTime>
+
 #include "bt_editor_base.h"
 
 namespace Ui {
 class StartupDialog;
 }
 
-class StartupDialog : public QDialog
-{
-    Q_OBJECT
+class StartupDialog : public QDialog {
+  Q_OBJECT
 
-public:
-    explicit StartupDialog(QWidget *parent = nullptr);
-    ~StartupDialog();
+ public:
+  explicit StartupDialog(QWidget *parent = nullptr);
+  ~StartupDialog();
 
-    GraphicMode getGraphicMode() const { return _mode; }
-    QString selectedPath() const { return _selectedPath; }
+  GraphicMode getGraphicMode() const { return _mode; }
+  QString selectedPath() const { return _selectedPath; }
 
-private slots:
-    void on_toolButtonEditor_clicked();
+ private slots:
+  void on_toolButtonEditor_clicked();
 
-    void on_toolButtonMonitor_clicked();
+  void on_toolButtonMonitor_clicked();
 
-    void on_toolButtonReplay_clicked();
+  void on_toolButtonReplay_clicked();
 
-    void updateCurrentMode();
+  void updateCurrentMode();
 
-    void on_toolButtonStart_clicked();
+  void on_toolButtonStart_clicked();
 
-    void on_pushButtonClose_clicked();
+  void on_pushButtonClose_clicked();
 
-private:
-    Ui::StartupDialog *ui;
+ private:
+  Ui::StartupDialog *ui;
 
-    GraphicMode _mode;
-    QString _selectedPath;
-
+  GraphicMode _mode;
+  QString _selectedPath;
 };
 
-#endif // STARTUP_DIALOG_H
+#endif  // STARTUP_DIALOG_H
