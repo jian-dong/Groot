@@ -85,3 +85,17 @@ The monitor-enabled build used BehaviorTree.CPP 4.11.1 at `365b2e499d34ba1220588
 | `MonitorSession::processRequest()` | `3571`, `1` | `ev_ab3eefeb90a390e1f640a23b6418bca014d01db245cd6dc4b7c2ed277dc2316f` |
 
 The ELF evidence identifies linked functions. Tests run with `QT_QPA_PLATFORM=offscreen ./build/test/workbench_tests --gtest_filter='*Monitor*'` exercise direct session calls with a scripted loopback publisher and exercise the Qt adapter with the real publisher. Their coverage includes reply validation and command ordering on loopback.
+
+## Project saving, replay timeline and FileLogger2
+
+The monitor-enabled build used BehaviorTree.CPP 4.11.1 at `365b2e499d34ba1220588188a7aa045158909b0f` with the Workbench dummy patch. The public `src/loggers/bt_file_logger_v2.cpp` and `src/loggers/groot2_publisher.cpp` define the transition representation. On the verified little-endian Linux build, each record is nine bytes with a 48-bit relative timestamp in microseconds, a 16-bit runtime UID and an 8-bit node status.
+
+`nm -C` and `readelf --debug-dump=frames` located the functions in `workbench_tests`. The executable SHA-256 was `e30c5b8ae84db48bbd05a4130f12b2c21bddd312f68f0fd2c48d48ef5ecf0e3a`.
+
+| Function found in `.eh_frame` | REA `inspect_elf_unwind_ranges` offset, limit | Evidence |
+| --- | --- | --- |
+| `TreeProject::save()` | `3085`, `1` | `ev_fbc8ae3578dc86b240a195317606a00e01c324e4cf6a273406fd6be68e9359f5` |
+| `Replay::Timeline::advance()` | `3280`, `1` | `ev_dc4aa5bc3235268d626e4d0ac65ceb377fc1a895bef25dfeac5d03cb4963eb00` |
+| `BtLog::Transitions::visit()` | `3219`, `1` | `ev_3f48a7d9e52cc95d0376c9fafc695ecf0c5751d4026acd59e2e44d39f1c8cb84` |
+
+REA confirms the functions are linked. The offscreen GoogleTest suites verify save rollback, deterministic playback and the shared format using real 4.11.1 logs and both real and scripted loopback publishers.

@@ -26,6 +26,7 @@
 #include <QToolButton>
 #include <QtEndian>
 
+#include "bt_editor/btlog_codec.h"
 #include "bt_editor/sidepanel_replay.h"
 #include "groot_test_base.h"
 
@@ -43,7 +44,7 @@ const char* RuntimeXml = R"(
 
 void appendTransition(QByteArray& content, quint64 usec, quint16 uid,
                       NodeStatus status) {
-  char record[Replay::V4TransitionBytes]{};
+  char record[9]{};
   qToLittleEndian<quint32>(usec, record);
   qToLittleEndian<quint16>(usec >> 32, record + 4);
   qToLittleEndian(uid, record + 6);
@@ -52,7 +53,7 @@ void appendTransition(QByteArray& content, quint64 usec, quint16 uid,
 }
 
 QByteArray testLog() {
-  auto content = Replay::fileHeader(RuntimeXml, 10000000);
+  auto content = BtLog::writeHeader(RuntimeXml, 10000000);
   appendTransition(content, 0, 2, NodeStatus::RUNNING);
   appendTransition(content, 100000, 3, NodeStatus::SKIPPED);
   appendTransition(content, 500000, 2, NodeStatus::SUCCESS);
@@ -517,8 +518,8 @@ TEST_F(ReplayTest, largeReplay) {
            "\" _uid=\"" + QByteArray::number(i + 2) + "\"/>";
   }
   xml += "</Sequence></BehaviorTree></root>";
-  auto content = Replay::fileHeader(xml, 10000000);
-  content.reserve(content.size() + EventCount * Replay::V4TransitionBytes);
+  auto content = BtLog::writeHeader(xml, 10000000);
+  content.reserve(content.size() + EventCount * 9);
   for (int i = 0; i < EventCount; ++i) {
     const int run = i / NodeCount;
     // Wrap past 32-bit microseconds to exercise all six timestamp bytes.

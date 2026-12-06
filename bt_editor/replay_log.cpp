@@ -5,11 +5,12 @@
 #include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QtEndian>
 #include <algorithm>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+
+#include "btlog_codec.h"
 
 namespace Replay {
 bool writeQueryJson(QIODevice& output, const Log& log,
@@ -59,16 +60,6 @@ bool writeQueryJson(QIODevice& output, const Log& log,
 }
 
 namespace {
-
-constexpr char FileMagic[] = "BTCPP4-FileLogger2";
-constexpr int MagicBytes = sizeof(FileMagic) - 1;
-constexpr int ProtocolVersion = 1;
-NodeStatus decodeStatus(quint8 value) {
-  if (value > static_cast<quint8>(NodeStatus::SKIPPED)) {
-    throw std::runtime_error("The log contains an unknown node status");
-  }
-  return static_cast<NodeStatus>(value);
-}
 
 std::unordered_map<int, int> adoptTree(Log& log, RuntimeTree tree) {
   log.subtrees = std::move(tree.subtrees);
@@ -165,74 +156,25 @@ void bindSession(const Statement& statement, qint64 session) {
 
 }  // namespace
 
-QByteArray fileHeader(const QByteArray& xml, qint64 epochUsec) {
-  if (xml.isEmpty() || xml.size() > std::numeric_limits<qint32>::max()) {
-    return {};
-  }
-  QByteArray header(FileMagic, MagicBytes);
-  header.append(static_cast<char>(ProtocolVersion));
-  char length[sizeof(qint32)];
-  qToLittleEndian<qint32>(xml.size(), length);
-  header.append(length, sizeof(length));
-  header.append(xml);
-
-  char time[sizeof(qint64)];
-  qToLittleEndian<qint64>(epochUsec, time);
-  header.append(time, sizeof(time));
-  return header;
-}
-
 Log read(const QByteArray& content) {
+  const auto header = BtLog::readHeader(content);
   Log log;
-  const auto size = content.size();
-  constexpr int LengthBytes = sizeof(qint32);
-  constexpr int TimeBytes = sizeof(qint64);
-  constexpr int V4LengthOffset = MagicBytes + 1;
-  const char* data = content.constData();
-  if (!content.startsWith(FileMagic)) {
-    throw std::runtime_error("Expected a BehaviorTree.CPP FileLogger2 .btlog");
-  }
-  if (size < V4LengthOffset + LengthBytes + TimeBytes) {
-    throw std::runtime_error("The .btlog header is truncated");
-  }
-  if (data[MagicBytes] != ProtocolVersion) {
-    throw std::runtime_error("This .btlog protocol version is unsupported");
-  }
-  const qint32 xmlSize = qFromLittleEndian<qint32>(data + V4LengthOffset);
-  const auto xmlStart = V4LengthOffset + LengthBytes;
-  if (xmlSize <= 0 || xmlSize > size - xmlStart - TimeBytes) {
-    throw std::runtime_error(
-        "The .btlog XML length does not match the file size");
-  }
-  const auto nodesByUid = adoptTree(
-      log, parseRuntimeTree(QByteArray::fromRawData(data + xmlStart, xmlSize)));
-  qsizetype offset = static_cast<qsizetype>(xmlStart) + xmlSize;
-  log.epochUsec = qFromLittleEndian<qint64>(data + offset);
-  offset += TimeBytes;
-
-  if ((size - offset) % V4TransitionBytes != 0) {
-    throw std::runtime_error("The log ends with an incomplete transition");
-  }
-  const auto transitionCount = (size - offset) / V4TransitionBytes;
-  if (transitionCount > std::numeric_limits<int>::max()) {
+  log.epochUsec = header.epochUsec;
+  const auto nodesByUid =
+      adoptTree(log, parseRuntimeTree(QByteArray::fromRawData(
+                         header.treeXml.data(), header.treeXml.size())));
+  const BtLog::Transitions transitions(header.records);
+  if (transitions.size() > std::numeric_limits<int>::max()) {
     throw std::runtime_error(
         "The log contains too many transitions for the replay timeline");
   }
-  log.transitions.reserve(static_cast<size_t>(transitionCount));
-  for (; offset < size; offset += V4TransitionBytes) {
-    const char* record = data + offset;
-    const int uid = qFromLittleEndian<quint16>(record + 6);
-    const auto node = nodesByUid.find(uid);
-    if (node == nodesByUid.end()) {
-      throw std::runtime_error("A transition refers to an unknown node ID");
-    }
-    // FileLogger2 packs a 48-bit relative microsecond value into six bytes.
-    const qint64 usec =
-        qFromLittleEndian<quint32>(record) +
-        (static_cast<qint64>(qFromLittleEndian<quint16>(record + 4)) << 32);
-    const auto status = decodeStatus(record[V4TransitionBytes - 1]);
-    log.transitions.push_back({usec, node->second, NodeStatus::IDLE, status});
-  }
+  log.transitions.reserve(static_cast<size_t>(transitions.size()));
+  transitions.visit(
+      [&](quint16 uid) { return nodesByUid.count(uid) != 0; },
+      [&](BtLog::Transition record) {
+        log.transitions.push_back({record.timeUsec, nodesByUid.at(record.uid),
+                                   NodeStatus::IDLE, record.status});
+      });
 
   const auto byTime = [](const Transition& a, const Transition& b) {
     return a.timeUsec < b.timeUsec;

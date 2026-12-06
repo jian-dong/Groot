@@ -21,6 +21,7 @@
 - [x] Verify monitor session lifecycle and protocol handling directly with a scripted loopback publisher, alongside the real runtime debugger tests.
 - [x] Verify project save scope, retained edits in other files, and recovery after a partial commit.
 - [x] Verify playback windows, speed changes, exact stops and reverse seeks directly through the replay timeline.
+- [x] Verify shared FileLogger2 headers and transition validation in live recording and replay.
 
 ## Distribution
 

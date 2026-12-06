@@ -9,7 +9,6 @@ class QIODevice;
 
 namespace Replay {
 
-constexpr int V4TransitionBytes = 9;
 constexpr size_t StatusCount = 5;
 
 struct Node {
@@ -53,7 +52,6 @@ struct NodeStats {
   std::array<int, StatusCount> statusCounts{};
 };
 
-QByteArray fileHeader(const QByteArray& xml, qint64 epochUsec);
 Log read(const QByteArray& content);
 std::vector<DatabaseSession> databaseSessions(const QString& path);
 Log readDatabase(const QString& path, qint64 sessionId);

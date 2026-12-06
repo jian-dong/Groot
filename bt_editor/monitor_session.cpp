@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <zmq.hpp>
 
-#include "replay_log.h"
+#include "btlog_codec.h"
 
 namespace {
 constexpr int TimerPeriodMs = 20;
@@ -915,7 +915,7 @@ void MonitorSession::startRecording(const QString& path) {
       [this](const QByteArray& payload) {
         bool valid = false;
         const auto epoch = payload.toLongLong(&valid);
-        const auto header = Replay::fileHeader(_tree_xml, epoch);
+        const auto header = BtLog::writeHeader(_tree_xml, epoch);
         _recording = Recording::Active;
         if (!valid || header.isEmpty() ||
             _record_file->write(header) != header.size()) {
@@ -953,20 +953,13 @@ void MonitorSession::appendTransitions(const QByteArray& payload) {
   if (!_record_file) {
     return;
   }
-  const auto count = payload.size() / Replay::V4TransitionBytes;
-  if (payload.size() % Replay::V4TransitionBytes != 0 ||
-      count > TransitionBufferLimit) {
+  const BtLog::Transitions transitions(payload);
+  const auto count = transitions.size();
+  if (count > TransitionBufferLimit) {
     throw std::runtime_error("Invalid execution log transition batch");
   }
-  for (int offset = 0; offset < payload.size();
-       offset += Replay::V4TransitionBytes) {
-    uint16_t uid = 0;
-    Deserialize(payload.constData(), offset + 6, uid);
-    const auto status = static_cast<uint8_t>(payload[offset + 8]);
-    if (!validStatus(status) || _tree.nodes_by_uid.count(uid) != 1) {
-      throw std::runtime_error("Invalid transition in the execution log");
-    }
-  }
+  transitions.visit(
+      [this](quint16 uid) { return _tree.nodes_by_uid.count(uid) != 0; });
   if (_record_file->write(payload) != payload.size()) {
     emit activityChanged(_record_file->errorString());
     _record_file.reset();

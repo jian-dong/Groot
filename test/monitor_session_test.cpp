@@ -10,6 +10,7 @@
 #include <array>
 #include <zmq_addon.hpp>
 
+#include "bt_editor/btlog_codec.h"
 #include "bt_editor/replay_log.h"
 
 namespace {
@@ -267,7 +268,7 @@ TEST_F(MonitorSessionTest, drainsRecordingAndRemovesAnInFlightHook) {
   request = publisher.receive();
   ASSERT_TRUE(request);
   ASSERT_EQ(request->header.type, GET_TRANSITIONS);
-  QByteArray transition(Replay::V4TransitionBytes, 0);
+  QByteArray transition(9, 0);
   qToLittleEndian(NodeUid, transition.data() + 6);
   transition[8] = static_cast<char>(NodeStatus::SUCCESS);
   ASSERT_TRUE(publisher.reply(request->header, transition));
@@ -314,4 +315,61 @@ TEST_F(MonitorSessionTest, defersBreakpointNotificationsUntilAcknowledged) {
   ASSERT_TRUE(QTest::qWaitFor([&] { return hits == 2; }));
   EXPECT_TRUE(session.canResume(key));
 }
+
+struct InvalidLogRecord {
+  const char* name;
+  const char* hex;
+  const char* error;
+};
+
+class InvalidMonitorLog
+    : public MonitorSessionTest,
+      public ::testing::WithParamInterface<InvalidLogRecord> {};
+
+TEST_P(InvalidMonitorLog, rejectsTheSameRecordAsReplayAndKeepsTheValidPrefix) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  const auto path = directory.filePath("execution.btlog");
+  const auto valid = QByteArray::fromHex("010203040506010002");
+  const auto invalid = QByteArray::fromHex(GetParam().hex);
+  const auto complete = BtLog::writeHeader(TreeXml, 1000) + valid + invalid;
+  try {
+    Replay::read(complete);
+    ADD_FAILURE() << "Replay accepted an invalid record";
+  } catch (const std::runtime_error& error) {
+    EXPECT_STREQ(error.what(), GetParam().error);
+  }
+
+  session.startRecording(path);
+  auto request = waitFor(TOGGLE_RECORDING);
+  ASSERT_TRUE(request);
+  ASSERT_TRUE(publisher.reply(request->header, "1000"));
+  request = waitFor(GET_TRANSITIONS);
+  ASSERT_TRUE(request);
+  ASSERT_TRUE(publisher.reply(request->header, valid));
+  request = waitFor(GET_TRANSITIONS);
+  ASSERT_TRUE(request);
+  ASSERT_TRUE(publisher.reply(request->header, invalid));
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return session.state() == State::Disconnected; }));
+  EXPECT_TRUE(activity.contains(GetParam().error)) << qPrintable(activity);
+
+  QFile saved(path);
+  ASSERT_TRUE(saved.open(QIODevice::ReadOnly));
+  const auto log = Replay::read(saved.readAll());
+  ASSERT_EQ(log.transitions.size(), 1u);
+  EXPECT_EQ(log.transitions.front().timeUsec, 0x060504030201);
+  EXPECT_EQ(log.transitions.front().status, NodeStatus::SUCCESS);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    MonitorSession, InvalidMonitorLog,
+    ::testing::Values(
+        InvalidLogRecord{"Truncated", "0102030405060100",
+                         "The log ends with an incomplete transition"},
+        InvalidLogRecord{"UnknownUid", "010203040506020002",
+                         "A transition refers to an unknown node ID"},
+        InvalidLogRecord{"UnknownStatus", "0102030405060100ff",
+                         "The log contains an unknown node status"}),
+    [](const auto& info) { return info.param.name; });
 }  // namespace
