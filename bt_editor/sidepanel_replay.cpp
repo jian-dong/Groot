@@ -334,12 +334,12 @@ SidepanelReplay::SidepanelReplay(QWidget* parent)
   connect(ui->timelineZoomOut, &QToolButton::clicked, this,
           [this] { zoomTimeline(false); });
   connect(ui->timelineResetButton, &QPushButton::clicked, this, [this] {
-    if (!_log.transitions.empty() &&
-        setTimelineWindow(0, _log.transitions.back().timeUsec)) {
-      seekWithinTimeline();
+    if (auto changes = _timeline.setWindow(0, _timeline.durationUsec())) {
+      syncTimeline(*changes);
     }
   });
 
+  _clock.start();
   _playTimer->setInterval(16);
   _playTimer->setTimerType(Qt::PreciseTimer);
   connect(_playTimer, &QTimer::timeout, this, &SidepanelReplay::onPlayUpdate);
@@ -361,35 +361,17 @@ void SidepanelReplay::clear() {
 }
 
 void SidepanelReplay::resetTimeline() {
+  const auto changes = _timeline.reset();
   const bool loaded = !_log.nodes.empty();
-  const bool hasEvents = !_log.transitions.empty();
-  const auto duration =
-      hasEvents ? _log.transitions.back().timeUsec / 1000000.0 : 0.0;
+  const bool hasEvents = _timeline.row() >= 0;
+  const auto duration = _timeline.durationUsec() / 1000000.0;
   const auto maximum =
       std::max(0, static_cast<int>(_log.transitions.size()) - 1);
 
-  _playTimer->stop();
-  _playClock.invalidate();
-  _playStartUsec = 0.0;
-  _currentRow = -1;
-  _timelineFromUsec = 0;
-  _timelineThroughUsec = 0;
-  const QSignalBlocker blockPlay(ui->pushButtonPlay);
-  const QSignalBlocker blockSlider(ui->timeSlider);
   const QSignalBlocker blockSpin(ui->spinBox);
   const QSignalBlocker blockFrom(ui->timeFrom);
   const QSignalBlocker blockThrough(ui->timeThrough);
-  ui->pushButtonPlay->setChecked(false);
-  ui->pushButtonPlay->setEnabled(hasEvents);
-  ui->pushButtonPlay->setToolTip(tr("Play the recorded log"));
-  ui->tableView->setEnabled(true);
-  ui->playSpeed->setEnabled(hasEvents);
-  ui->timeSlider->setRange(0, maximum);
-  ui->timeSlider->setValue(0);
-  ui->timeSlider->setEnabled(hasEvents);
   ui->spinBox->setRange(0, maximum);
-  ui->spinBox->setValue(0);
-  ui->spinBox->setEnabled(hasEvents);
   ui->timeFrom->setMaximum(duration);
   ui->timeFrom->setValue(0);
   ui->timeFrom->setEnabled(hasEvents);
@@ -401,17 +383,7 @@ void SidepanelReplay::resetTimeline() {
   ui->profileButton->setEnabled(loaded);
   ui->label->setText(tr("of %1").arg(maximum));
   updateFilter();
-  if (hasEvents) {
-    setTimelineWindow(0, _log.transitions.back().timeUsec);
-    seek(0);
-  } else {
-    ui->timelineStartLabel->clear();
-    ui->timelineEndLabel->clear();
-    ui->timelineRangeButton->setEnabled(false);
-    ui->timelineZoomIn->setEnabled(false);
-    ui->timelineZoomOut->setEnabled(false);
-    ui->timelineResetButton->setEnabled(false);
-  }
+  syncTimeline(changes);
 }
 
 void SidepanelReplay::on_LoadLog() {
@@ -540,56 +512,8 @@ void SidepanelReplay::on_spinBox_valueChanged(int value) { seek(value); }
 
 void SidepanelReplay::on_timeSlider_valueChanged(int value) { seek(value); }
 
-bool SidepanelReplay::setTimelineWindow(qint64 fromUsec, qint64 throughUsec) {
-  const auto& events = _log.transitions;
-  if (events.empty() || fromUsec < 0 || fromUsec > throughUsec ||
-      throughUsec > events.back().timeUsec) {
-    return false;
-  }
-  const auto first =
-      std::lower_bound(events.begin(), events.end(), fromUsec,
-                       [](const Replay::Transition& transition, qint64 time) {
-                         return transition.timeUsec < time;
-                       });
-  const auto end =
-      std::upper_bound(first, events.end(), throughUsec,
-                       [](qint64 time, const Replay::Transition& transition) {
-                         return time < transition.timeUsec;
-                       });
-  if (first == end) {
-    return false;
-  }
-
-  _timelineFromUsec = fromUsec;
-  _timelineThroughUsec = throughUsec;
-  const auto width = throughUsec - fromUsec;
-  const auto fullWidth = events.back().timeUsec;
-  const QSignalBlocker blockSlider(ui->timeSlider);
-  ui->timeSlider->setRange(static_cast<int>(first - events.begin()),
-                           static_cast<int>(end - events.begin()) - 1);
-  ui->timeSlider->setValue(std::clamp(_currentRow, ui->timeSlider->minimum(),
-                                      ui->timeSlider->maximum()));
-  ui->timelineRangeButton->setEnabled(fullWidth > 0);
-  ui->timelineZoomIn->setEnabled(width > 1);
-  ui->timelineZoomOut->setEnabled(width < fullWidth);
-  ui->timelineResetButton->setEnabled(width < fullWidth);
-  auto label = [this](qint64 time) {
-    return tr("%1 s").arg(QLocale().toString(time / 1000000.0, 'f', 6));
-  };
-  ui->timelineStartLabel->setText(label(fromUsec));
-  ui->timelineEndLabel->setText(label(throughUsec));
-  return true;
-}
-
-void SidepanelReplay::seekWithinTimeline() {
-  ui->pushButtonPlay->setChecked(false);
-  seek(std::clamp(_currentRow, ui->timeSlider->minimum(),
-                  ui->timeSlider->maximum()));
-}
-
 void SidepanelReplay::chooseTimelineRange() {
-  const auto& events = _log.transitions;
-  if (events.empty()) {
+  if (_timeline.row() < 0) {
     return;
   }
   ui->pushButtonPlay->setChecked(false);
@@ -602,15 +526,15 @@ void SidepanelReplay::chooseTimelineRange() {
     field->setObjectName(name);
     field->setDecimals(6);
     field->setSuffix(tr(" s"));
-    field->setMaximum(events.back().timeUsec / 1000000.0);
+    field->setMaximum(_timeline.durationUsec() / 1000000.0);
     field->setValue(position / 1000000.0);
     layout->addRow(label, field);
     return field;
   };
-  auto* from =
-      addBound(tr("From"), QStringLiteral("timelineFrom"), _timelineFromUsec);
+  auto* from = addBound(tr("From"), QStringLiteral("timelineFrom"),
+                        _timeline.window().fromUsec);
   auto* through = addBound(tr("Through"), QStringLiteral("timelineThrough"),
-                           _timelineThroughUsec);
+                           _timeline.window().throughUsec);
   auto* status = new QLabel(tr("Playback and seeking use this range. The "
                                "transition filter stays unchanged."),
                             &dialog);
@@ -619,8 +543,10 @@ void SidepanelReplay::chooseTimelineRange() {
   auto* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   layout->addRow(buttons);
+  std::optional<Replay::Timeline::Updates> changes;
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-    if (setTimelineWindow(usec(from->value()), usec(through->value()))) {
+    changes = _timeline.setWindow(usec(from->value()), usec(through->value()));
+    if (changes) {
       dialog.accept();
     } else {
       status->setText(
@@ -630,111 +556,79 @@ void SidepanelReplay::chooseTimelineRange() {
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   connect(_tableModel, &QAbstractItemModel::modelAboutToBeReset, &dialog,
           &QDialog::reject);
-  if (dialog.exec() == QDialog::Accepted) {
-    seekWithinTimeline();
+  if (dialog.exec() == QDialog::Accepted && changes) {
+    syncTimeline(*changes);
   }
 }
 
 void SidepanelReplay::zoomTimeline(bool zoomIn) {
-  const auto& events = _log.transitions;
-  if (events.empty() || _currentRow < 0) {
-    return;
-  }
-  const auto duration = events.back().timeUsec;
-  const auto width = _timelineThroughUsec - _timelineFromUsec;
-  const auto newWidth =
-      zoomIn ? std::max<qint64>(1, width / 2)
-             : std::max<qint64>(
-                   1, width >= duration - width ? duration : width * 2);
-  if (newWidth <= duration) {
-    const auto center = events[_currentRow].timeUsec;
-    const auto start =
-        std::clamp(center - newWidth / 2, qint64(0), duration - newWidth);
-    if (setTimelineWindow(start, start + newWidth)) {
-      seekWithinTimeline();
-    }
-  }
+  syncTimeline(_timeline.zoom(zoomIn));
 }
 
 void SidepanelReplay::seek(int row, bool focusSubtree) {
   if (row < 0 || row >= static_cast<int>(_log.transitions.size())) {
     return;
   }
-  if (row < ui->timeSlider->minimum() || row > ui->timeSlider->maximum()) {
-    // A table or transition-number seek can pan the timeline without changing
-    // its span.
-    const auto width = _timelineThroughUsec - _timelineFromUsec;
-    const auto center = _log.transitions[row].timeUsec;
-    const auto start = std::clamp(center - width / 2, qint64(0),
-                                  _log.transitions.back().timeUsec - width);
-    setTimelineWindow(start, start + width);
-  }
-  if (row != _currentRow) {
-    updateGraph(row);
-    _currentRow = row;
-  }
-  if (!_playClock.isValid()) {
-    _playStartUsec = _log.transitions[row].timeUsec;
-  }
-  const QSignalBlocker blockSlider(ui->timeSlider);
-  const QSignalBlocker blockSpin(ui->spinBox);
-  ui->timeSlider->setValue(row);
-  ui->spinBox->setValue(row);
-  highlightCurrentRow(true);
+  syncTimeline(_timeline.seek(row));
   if (focusSubtree) {
     const auto& node = _log.nodes[_log.transitions[row].node];
     emit requestSubtree(_log.subtrees[node.subtree].name);
   }
 }
 
+void SidepanelReplay::syncTimeline(const Replay::Timeline::Updates& changes) {
+  const bool hasEvents = _timeline.row() >= 0;
+  const bool playing = _timeline.playing();
+  const auto& window = _timeline.window();
+  const auto duration = _timeline.durationUsec();
+  const auto width = window.throughUsec - window.fromUsec;
+  const QSignalBlocker blockPlay(ui->pushButtonPlay);
+  const QSignalBlocker blockSlider(ui->timeSlider);
+  const QSignalBlocker blockSpin(ui->spinBox);
+  ui->pushButtonPlay->setChecked(playing);
+  ui->pushButtonPlay->setEnabled(hasEvents);
+  ui->pushButtonPlay->setToolTip(playing ? tr("Pause playback")
+                                         : tr("Play the recorded log"));
+  ui->timeSlider->setRange(window.firstRow, window.lastRow);
+  ui->timeSlider->setValue(_timeline.row());
+  ui->timeSlider->setEnabled(!playing && hasEvents);
+  ui->spinBox->setValue(_timeline.row());
+  ui->spinBox->setEnabled(!playing && hasEvents);
+  ui->tableView->setEnabled(!playing);
+  ui->playSpeed->setEnabled(hasEvents);
+  ui->timelineRangeButton->setEnabled(duration > 0);
+  ui->timelineZoomIn->setEnabled(width > 1);
+  ui->timelineZoomOut->setEnabled(width < duration);
+  ui->timelineResetButton->setEnabled(width < duration);
+  auto label = [this, hasEvents](qint64 time) {
+    return hasEvents
+               ? tr("%1 s").arg(QLocale().toString(time / 1000000.0, 'f', 6))
+               : QString{};
+  };
+  ui->timelineStartLabel->setText(label(window.fromUsec));
+  ui->timelineEndLabel->setText(label(window.throughUsec));
+  if (!playing) {
+    _playTimer->stop();
+  } else if (!_playTimer->isActive()) {
+    _playTimer->start();
+  }
+  for (size_t subtree = 0; subtree < changes.size(); ++subtree) {
+    if (!changes[subtree].empty()) {
+      emit changeNodeStyle(_log.subtrees[subtree].name, changes[subtree]);
+    }
+  }
+  highlightCurrentRow(true);
+}
+
 void SidepanelReplay::highlightCurrentRow(bool scroll) {
   auto* selection = ui->tableView->selectionModel();
   const QSignalBlocker blockSelection(selection);
-  const auto index = _filter->mapFromSource(_tableModel->index(_currentRow, 0));
+  const auto index =
+      _filter->mapFromSource(_tableModel->index(_timeline.row(), 0));
   selection->setCurrentIndex(
       index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
   if (index.isValid() && scroll) {
     ui->tableView->scrollTo(index, QAbstractItemView::EnsureVisible);
-  }
-}
-
-void SidepanelReplay::updateGraph(int row) {
-  std::vector<std::vector<Replay::NodeState>> updates(_log.subtrees.size());
-  auto addUpdate = [&](int nodeIndex) {
-    const auto& node = _log.nodes[nodeIndex];
-    const auto last = std::upper_bound(node.transitionRows.begin(),
-                                       node.transitionRows.end(), row);
-    auto& changes = updates[node.subtree];
-    if (last == node.transitionRows.begin()) {
-      changes.push_back({node.index, NodeStatus::IDLE, node.initialStatus});
-      return;
-    }
-    const auto& transition = _log.transitions[*std::prev(last)];
-    changes.push_back({node.index, transition.previous, transition.status});
-  };
-
-  const auto first = std::min(row, _currentRow) + 1;
-  const auto last = std::max(row, _currentRow);
-  if (_currentRow < 0 || last - first >= static_cast<int>(_log.nodes.size())) {
-    for (int i = 0; i < static_cast<int>(_log.nodes.size()); ++i) {
-      addUpdate(i);
-    }
-  } else {
-    std::vector<int> changed;
-    changed.reserve(last - first + 1);
-    for (int i = first; i <= last; ++i) {
-      changed.push_back(_log.transitions[i].node);
-    }
-    std::sort(changed.begin(), changed.end());
-    changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
-    for (const int node : changed) {
-      addUpdate(node);
-    }
-  }
-  for (size_t subtree = 0; subtree < updates.size(); ++subtree) {
-    if (!updates[subtree].empty()) {
-      emit changeNodeStyle(_log.subtrees[subtree].name, updates[subtree]);
-    }
   }
 }
 
@@ -749,59 +643,19 @@ void SidepanelReplay::updateFilter() {
 }
 
 void SidepanelReplay::on_pushButtonPlay_toggled(bool checked) {
-  const bool hasEvents = !_log.transitions.empty();
-  ui->timeSlider->setEnabled(!checked && hasEvents);
-  ui->spinBox->setEnabled(!checked && hasEvents);
-  ui->tableView->setEnabled(!checked);
-  ui->pushButtonPlay->setToolTip(checked ? tr("Pause playback")
-                                         : tr("Play the recorded log"));
-  if (!checked || !hasEvents) {
-    _playTimer->stop();
-    if (_playClock.isValid()) {
-      _playStartUsec = playbackPosition();
-      _playClock.invalidate();
-    }
-    return;
-  }
-  if (_currentRow < 0 || _currentRow == ui->timeSlider->maximum()) {
-    seek(ui->timeSlider->minimum());
-  }
-  _playClock.start();
-  _playTimer->start();
+  syncTimeline(_timeline.setPlaying(checked, _clock.nsecsElapsed()));
 }
 
 void SidepanelReplay::onSpeedChanged() {
-  if (_playClock.isValid()) {
-    _playStartUsec = playbackPosition();
-    _playClock.start();
-  }
-  _playRate = ui->playSpeed->currentData().toDouble();
-}
-
-double SidepanelReplay::playbackPosition() const {
-  return _playStartUsec + _playClock.nsecsElapsed() / 1000.0 * _playRate;
+  _timeline.setRate(ui->playSpeed->currentData().toDouble(),
+                    _clock.nsecsElapsed());
 }
 
 void SidepanelReplay::onPlayUpdate() {
-  if (!ui->pushButtonPlay->isChecked() || _currentRow < 0) {
-    return;
-  }
-  const auto& events = _log.transitions;
-  const auto timelineEnd = events.begin() + ui->timeSlider->maximum() + 1;
-  const auto goal =
-      std::min(static_cast<double>(std::prev(timelineEnd)->timeUsec),
-               playbackPosition());
-  const auto next =
-      std::upper_bound(events.begin() + _currentRow, timelineEnd, goal,
-                       [](double time, const Replay::Transition& transition) {
-                         return time < transition.timeUsec;
-                       });
-  const int row = static_cast<int>(next - events.begin()) - 1;
-  if (row != _currentRow) {
-    seek(row);
-  }
-  if (next == timelineEnd) {
-    ui->pushButtonPlay->setChecked(false);
+  const auto previous = _timeline.row();
+  const auto changes = _timeline.advance(_clock.nsecsElapsed());
+  if (previous != _timeline.row() || !_timeline.playing()) {
+    syncTimeline(changes);
   }
 }
 

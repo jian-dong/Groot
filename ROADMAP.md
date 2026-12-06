@@ -20,6 +20,7 @@
 - [x] Run the Workbench suites directly with GoogleTest in CI, using a pinned test submodule.
 - [x] Verify monitor session lifecycle and protocol handling directly with a scripted loopback publisher, alongside the real runtime debugger tests.
 - [x] Verify project save scope, retained edits in other files, and recovery after a partial commit.
+- [x] Verify playback windows, speed changes, exact stops and reverse seeks directly through the replay timeline.
 
 ## Distribution
 

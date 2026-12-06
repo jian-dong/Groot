@@ -5,7 +5,7 @@
 #include <QFrame>
 #include <optional>
 
-#include "replay_log.h"
+#include "replay_timeline.h"
 
 class QTimer;
 class ReplayTransitionFilter;
@@ -53,27 +53,20 @@ class SidepanelReplay : public QFrame {
   void updateFilter();
   void chooseTimelineRange();
   void zoomTimeline(bool zoomIn);
-  bool setTimelineWindow(qint64 fromUsec, qint64 throughUsec);
-  void seekWithinTimeline();
+  void syncTimeline(const Replay::Timeline::Updates& changes);
   void seek(int row, bool focusSubtree = false);
   void highlightCurrentRow(bool scroll);
-  void updateGraph(int row);
   void onSpeedChanged();
-  double playbackPosition() const;
   void showProfile();
   void exportFilteredTransitions();
 
   Ui::SidepanelReplay* ui;
   Replay::Log _log;
+  Replay::Timeline _timeline{_log};
   ReplayTransitionModel* _tableModel;
   ReplayTransitionFilter* _filter;
   QTimer* _playTimer;
-  QElapsedTimer _playClock;
-  double _playStartUsec = 0.0;
-  double _playRate = 1.0;
-  int _currentRow = -1;
-  qint64 _timelineFromUsec = 0;
-  qint64 _timelineThroughUsec = 0;
+  QElapsedTimer _clock;
   quint64 _fileLoadRevision = 0;
   bool _fileLoadInProgress = false;
 };
