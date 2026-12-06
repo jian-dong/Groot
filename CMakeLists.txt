@@ -44,12 +44,26 @@ function(add_behavior_tree_dependency)
         FetchContent_MakeAvailable(btcpp)
         set(source_dir "${btcpp_SOURCE_DIR}")
     endif()
+    if(GROOT_ENABLE_MONITOR)
+        find_package(Git REQUIRED)
+        set(GROOT_BTCPP_DUMMY_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/behavior-tree-cpp-dummy.patch")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GROOT_BTCPP_DUMMY_PATCH}")
+        set(patched_source "${CMAKE_BINARY_DIR}/btcpp-workbench-source")
+        file(COPY "${source_dir}/" DESTINATION "${patched_source}" PATTERN ".git" EXCLUDE)
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_BINARY_DIR}"
+                "${GIT_EXECUTABLE}" apply "${GROOT_BTCPP_DUMMY_PATCH}"
+            WORKING_DIRECTORY "${patched_source}"
+            COMMAND_ERROR_IS_FATAL ANY)
+        set(source_dir "${patched_source}")
+    endif()
     add_subdirectory("${source_dir}" "${CMAKE_BINARY_DIR}/btcpp" EXCLUDE_FROM_ALL)
     get_directory_property(btcpp_version DIRECTORY "${source_dir}" DEFINITION PROJECT_VERSION)
     if(NOT btcpp_version STREQUAL "4.11.1")
         message(FATAL_ERROR "Workbench requires BehaviorTree.CPP 4.11.1. Found '${btcpp_version}'.")
     endif()
     set(workbench_btcpp_source "${source_dir}" PARENT_SCOPE)
+    set(workbench_btcpp_patch "${GROOT_BTCPP_DUMMY_PATCH}" PARENT_SCOPE)
 endfunction()
 add_behavior_tree_dependency()
 
@@ -118,6 +132,7 @@ install(FILES "${workbench_btcpp_source}/3rdparty/minitrace/LICENSE"
 install(FILES "${workbench_btcpp_source}/3rdparty/minicoro/LICENSE"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME minicoro-MIT.txt OPTIONAL)
 if(GROOT_ENABLE_MONITOR)
+    install(FILES "${workbench_btcpp_patch}" DESTINATION ${CMAKE_INSTALL_DOCDIR}/patches)
     install(FILES "${workbench_btcpp_source}/3rdparty/cppzmq/LICENSE"
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME cppzmq-MIT.txt OPTIONAL)
 endif()

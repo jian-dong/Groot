@@ -22,6 +22,7 @@
 #include <atomic>
 #include <future>
 #include <optional>
+#include <thread>
 #include <utility>
 
 #include "bt_editor/mainwindow.h"
@@ -58,21 +59,52 @@ class ReplacementStatefulAction : public BT::StatefulActionNode {
   int* _calls;
 };
 
+struct ThreadedProbe {
+  std::atomic_int calls = 0;
+  std::atomic_int cancellations = 0;
+  std::atomic_bool hold = false;
+};
+
 class ReplacementThreadedAction : public BT::ThreadedAction {
  public:
   ReplacementThreadedAction(const std::string& name,
-                            const BT::NodeConfig& config,
-                            std::atomic_int* calls)
-      : ThreadedAction(name, config), _calls(calls) {}
+                            const BT::NodeConfig& config, ThreadedProbe* probe)
+      : ThreadedAction(name, config), _probe(probe) {}
 
-  static BT::PortsList providedPorts() { return {}; }
+  static BT::PortsList providedPorts() { return {BT::OutputPort<int>("calls")}; }
   NodeStatus tick() override {
-    ++*_calls;
+    const auto calls = ++_probe->calls;
+    while (_probe->hold && !isHaltRequested()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    if (isHaltRequested()) {
+      ++_probe->cancellations;
+    } else {
+      setOutput("calls", calls);
+    }
     return NodeStatus::SUCCESS;
   }
 
  private:
-  std::atomic_int* _calls;
+  ThreadedProbe* _probe;
+};
+
+class ReplacementCoroutine : public BT::CoroActionNode {
+ public:
+  ReplacementCoroutine(const std::string& name, const BT::NodeConfig& config,
+                       int* calls)
+      : CoroActionNode(name, config), _calls(calls) {}
+
+  static BT::PortsList providedPorts() { return {}; }
+
+  NodeStatus tick() override {
+    ++*_calls;
+    setStatusRunningAndYield();
+    return NodeStatus::SUCCESS;
+  }
+
+ private:
+  int* _calls;
 };
 
 std::pair<std::unique_ptr<BT::Groot2Publisher>, unsigned> startPublisher(
@@ -126,6 +158,8 @@ class MonitorTest : public QObject {
   void structuredBlackboard();
   void nodeReplacement_data();
   void nodeReplacement();
+  void dummyStopsRunningBranch_data();
+  void dummyStopsRunningBranch();
   void largeRuntime();
 };
 
@@ -556,15 +590,16 @@ void MonitorTest::nodeReplacement_data() {
   QTest::newRow("decorator")
       << QString("<ForceSuccess><Probe/></ForceSuccess>") << true;
   QTest::newRow("subtree") << QString("<SubTree ID='Worker'/>") << true;
-  QTest::newRow("threaded executor limitation")
-      << QString("<Threaded/>") << false;
+  QTest::newRow("coroutine") << QString("<Coroutine/>") << true;
+  QTest::newRow("threaded executor")
+      << QString("<Threaded calls='{count}'/>") << false;
 }
 
 void MonitorTest::nodeReplacement() {
   QFETCH(QString, xml_node);
   QFETCH(bool, pre_tick_callback);
   int calls = 0;
-  std::atomic_int threaded_calls = 0;
+  ThreadedProbe threaded;
   BT::BehaviorTreeFactory factory;
   auto probe = [&calls](BT::TreeNode&) {
     ++calls;
@@ -573,8 +608,8 @@ void MonitorTest::nodeReplacement() {
   factory.registerSimpleAction("Probe", probe);
   factory.registerSimpleCondition("ConditionProbe", probe);
   factory.registerNodeType<ReplacementStatefulAction>("Stateful", &calls);
-  factory.registerNodeType<ReplacementThreadedAction>("Threaded",
-                                                      &threaded_calls);
+  factory.registerNodeType<ReplacementThreadedAction>("Threaded", &threaded);
+  factory.registerNodeType<ReplacementCoroutine>("Coroutine", &calls);
   factory.registerBehaviorTreeFromText(
       QStringLiteral(
           "<root BTCPP_format='4'><BehaviorTree ID='Main'>%1</BehaviorTree>"
@@ -591,7 +626,8 @@ void MonitorTest::nodeReplacement() {
   QTRY_VERIFY(nodes->findData(uid) >= 0);
   monitor.findChild<QTabWidget*>("monitorTools")->setCurrentIndex(1);
   nodes->setCurrentIndex(nodes->findData(uid));
-  monitor.findChild<QComboBox*>("monitorHookMode")->setCurrentIndex(1);
+  auto* mode = monitor.findChild<QComboBox*>("monitorHookMode");
+  mode->setCurrentIndex(static_cast<int>(BT::Monitor::Hook::Mode::REPLACE));
   auto* result = monitor.findChild<QComboBox*>("monitorHookResult");
   result->setCurrentIndex(result->findData(QString("FAILURE")));
   QTest::mouseClick(monitor.findChild<QPushButton*>("monitorSetHook"),
@@ -601,7 +637,90 @@ void MonitorTest::nodeReplacement() {
   QCOMPARE(tree.tickWhileRunning(),
            pre_tick_callback ? NodeStatus::FAILURE : NodeStatus::SUCCESS);
   QCOMPARE(calls, 0);
-  QCOMPARE(threaded_calls.load(), pre_tick_callback ? 0 : 1);
+  QCOMPARE(threaded.calls.load(), pre_tick_callback ? 0 : 1);
+
+  mode->setCurrentIndex(static_cast<int>(BT::Monitor::Hook::Mode::DUMMY));
+  QTest::mouseClick(monitor.findChild<QPushButton*>("monitorSetHook"),
+                    Qt::LeftButton);
+  QTRY_VERIFY(hooks->topLevelItem(0)->text(1).contains("Dummy"));
+  QCOMPARE(tree.tickExactlyOnce(), NodeStatus::FAILURE);
+  QCOMPARE(calls, 0);
+  QCOMPARE(threaded.calls.load(), pre_tick_callback ? 0 : 1);
+  monitor.clear();
+  QTRY_VERIFY(!monitor.needsDisconnect());
+  QCOMPARE(tree.tickWhileRunning(), NodeStatus::SUCCESS);
+}
+
+void MonitorTest::dummyStopsRunningBranch_data() {
+  QTest::addColumn<bool>("replace_parent");
+  QTest::newRow("running leaf") << false;
+  QTest::newRow("running parent") << true;
+}
+
+void MonitorTest::dummyStopsRunningBranch() {
+  QFETCH(bool, replace_parent);
+  ThreadedProbe probe;
+  probe.hold = true;
+  BT::BehaviorTreeFactory factory;
+  factory.registerNodeType<ReplacementThreadedAction>("Threaded", &probe);
+  auto tree = factory.createTreeFromText(R"(
+<root BTCPP_format="4">
+  <BehaviorTree ID="Main">
+    <Sequence><Threaded calls="{count}"/></Sequence>
+  </BehaviorTree>
+</root>)");
+  tree.rootBlackboard()->set("count", 0);
+  const auto* control = static_cast<BT::ControlNode*>(tree.rootNode());
+  const auto* leaf = control->children().front();
+  const int uid = (replace_parent ? tree.rootNode() : leaf)->UID();
+  auto [publisher, port] = startPublisher(tree);
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", QString::number(port));
+  monitor.show();
+  monitor.on_Connect();
+  auto* nodes = monitor.findChild<QComboBox*>("monitorNode");
+  QTRY_VERIFY(nodes->findData(uid) >= 0);
+  monitor.findChild<QTabWidget*>("monitorTools")->setCurrentIndex(1);
+
+  QCOMPARE(tree.tickExactlyOnce(), NodeStatus::RUNNING);
+  QTRY_COMPARE(probe.calls.load(), 1);
+  nodes->setCurrentIndex(nodes->findData(uid));
+  auto* phase = monitor.findChild<QComboBox*>("monitorHookPosition");
+  phase->setCurrentIndex(1);
+  auto* mode = monitor.findChild<QComboBox*>("monitorHookMode");
+  mode->setCurrentIndex(static_cast<int>(BT::Monitor::Hook::Mode::DUMMY));
+  QCOMPARE(phase->currentIndex(), 0);
+  QVERIFY(!phase->isEnabled());
+  auto* result = monitor.findChild<QComboBox*>("monitorHookResult");
+  result->setCurrentIndex(result->findData(QString("FAILURE")));
+  auto* set = monitor.findChild<QPushButton*>("monitorSetHook");
+  QTest::mouseClick(set, Qt::LeftButton);
+  auto* hooks = monitor.findChild<QTreeWidget*>("monitorHooks");
+  QTRY_COMPARE(hooks->topLevelItemCount(), 1);
+
+  QCOMPARE(tree.tickExactlyOnce(), NodeStatus::FAILURE);
+  QCOMPARE(leaf->status(), NodeStatus::IDLE);
+  QCOMPARE(probe.calls.load(), 1);
+  QCOMPARE(probe.cancellations.load(), 1);
+  QCOMPARE(tree.rootBlackboard()->get<int>("count"), 0);
+  QCOMPARE(tree.tickExactlyOnce(), NodeStatus::FAILURE);
+  QCOMPARE(probe.calls.load(), 1);
+
+  QTest::mouseClick(monitor.findChild<QPushButton*>("monitorRemoveHook"),
+                    Qt::LeftButton);
+  QTRY_COMPARE(hooks->topLevelItemCount(), 0);
+  probe.hold = false;
+  QCOMPARE(tree.tickWhileRunning(), NodeStatus::SUCCESS);
+  QCOMPARE(tree.rootBlackboard()->get<int>("count"), 2);
+
+  monitor.findChild<QCheckBox*>("monitorHookOnce")->setChecked(true);
+  QTest::mouseClick(set, Qt::LeftButton);
+  QTRY_COMPARE(hooks->topLevelItemCount(), 1);
+  QCOMPARE(tree.tickExactlyOnce(), NodeStatus::FAILURE);
+  QCOMPARE(probe.calls.load(), 2);
+  QCOMPARE(tree.tickWhileRunning(), NodeStatus::SUCCESS);
+  QCOMPARE(tree.rootBlackboard()->get<int>("count"), 3);
+  QTRY_COMPARE(hooks->topLevelItemCount(), 0);
+
   monitor.clear();
   QTRY_VERIFY(!monitor.needsDisconnect());
 }

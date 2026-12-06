@@ -90,11 +90,13 @@ QByteArray hookTreeIdentity(const RuntimeTree& tree) {
       .toHex();
 }
 
-bool validHookOptions(const QJsonObject& hook) {
+bool validHookOptions(const QJsonObject& hook, bool supports_dummy_hooks) {
   const int mode = hook.value("mode").toInt(-1);
   const auto status = hook.value("desired_status").toString();
+  const bool dummy = mode == static_cast<int>(Hook::Mode::DUMMY) &&
+                     supports_dummy_hooks && hook.value("position").toInt(-1) == 0;
   return (mode == static_cast<int>(Hook::Mode::BREAKPOINT) ||
-          mode == static_cast<int>(Hook::Mode::REPLACE)) &&
+          mode == static_cast<int>(Hook::Mode::REPLACE) || dummy) &&
          (status == "SUCCESS" || status == "FAILURE" ||
           (status == "SKIPPED" &&
            mode == static_cast<int>(Hook::Mode::BREAKPOINT))) &&
@@ -282,7 +284,12 @@ void SidepanelMonitor::setupMonitorControls() {
           [this] { selectHook(); });
   connect(_mode, qOverload<int>(&QComboBox::currentIndexChanged), this,
           [this](int mode) {
-            if (mode == static_cast<int>(Hook::Mode::REPLACE) &&
+            const bool dummy = mode == static_cast<int>(Hook::Mode::DUMMY);
+            if (dummy) {
+              _position->setCurrentIndex(0);
+            }
+            _position->setEnabled(!dummy);
+            if (mode != static_cast<int>(Hook::Mode::BREAKPOINT) &&
                 _result->currentIndex() == 0) {
               _result->setCurrentIndex(1);
             }
@@ -342,6 +349,17 @@ void SidepanelMonitor::updateControls() {
   ui->lineEdit_server->setEnabled(idle);
   const bool active = _state == State::Connected;
   _tools->setEnabled(active);
+  const int dummy_index = static_cast<int>(Hook::Mode::DUMMY);
+  if (active && _tree.supports_dummy_hooks) {
+    if (_mode->count() == dummy_index) {
+      _mode->addItem(tr("Run as dummy"));
+    }
+    _mode->setToolTip(
+        tr("Skip the node's execution and return the selected result."));
+  } else {
+    _mode->removeItem(dummy_index);
+    _mode->setToolTip(tr("Run as dummy requires the Workbench runtime patch."));
+  }
   _record_button->setEnabled(active && (_recording == Recording::Inactive ||
                                         _recording == Recording::Active));
   _record_button->setText(_recording == Recording::Inactive
@@ -897,12 +915,15 @@ void SidepanelMonitor::renderHooks() {
       continue;
     }
     const HookKey key{uid, position};
-    const bool breakpoint =
-        hook.value("mode").toInt() == static_cast<int>(Hook::Mode::BREAKPOINT);
-    QString mode = breakpoint
-                       ? tr("Breakpoint")
-                       : tr("Replace with %1")
-                             .arg(hook.value("desired_status").toString());
+    const auto kind = static_cast<Hook::Mode>(hook.value("mode").toInt());
+    const bool breakpoint = kind == Hook::Mode::BREAKPOINT;
+    const auto result = hook.value("desired_status").toString();
+    QString mode = tr("Breakpoint");
+    if (kind == Hook::Mode::DUMMY) {
+      mode = tr("Dummy returns %1").arg(result);
+    } else if (kind == Hook::Mode::REPLACE) {
+      mode = tr("Replace with %1").arg(result);
+    }
     if (_paused_hooks.count(key)) {
       mode = tr("Paused");
     }
@@ -1017,8 +1038,9 @@ void SidepanelMonitor::applyHook() {
     return;
   }
   const int mode = _mode->currentIndex();
+  const bool dummy = mode == static_cast<int>(Hook::Mode::DUMMY);
   const auto desired = _result->currentData().toString();
-  if (mode == static_cast<int>(Hook::Mode::REPLACE) && desired == "SKIPPED") {
+  if (mode != static_cast<int>(Hook::Mode::BREAKPOINT) && desired == "SKIPPED") {
     _info->setText(tr("Choose Success or Failure for a replacement."));
     return;
   }
@@ -1042,7 +1064,7 @@ void SidepanelMonitor::applyHook() {
                                       {"enabled", true},
                                       {"once", _once->isChecked()},
                                       {"desired_status", desired}}},
-               tr("Hook installed."));
+               dummy ? tr("Dummy installed.") : tr("Hook installed."));
 }
 
 void SidepanelMonitor::installHooks(const QJsonArray& commands,
@@ -1109,7 +1131,7 @@ void SidepanelMonitor::saveHookConfiguration() {
       const auto location = _tree.nodes_by_uid.find(hook.take("uid").toInt(-1));
       const int position = hook.value("position").toInt(-1);
       if (location == _tree.nodes_by_uid.end() || position < 0 ||
-          position > 1 || !validHookOptions(hook)) {
+          position > 1 || !validHookOptions(hook, _tree.supports_dummy_hooks)) {
         _info->setText(
             tr("The executor returned a hook that Workbench cannot save."));
         return;
@@ -1198,8 +1220,14 @@ void SidepanelMonitor::loadHookConfiguration() {
     const auto node =
         resolved_nodes.find({_tree.subtrees[subtree].name, index});
     const auto position = hook.value("position").toInt(-1);
+    if (hook.value("mode").toInt(-1) == static_cast<int>(Hook::Mode::DUMMY) &&
+        !_tree.supports_dummy_hooks) {
+      _info->setText(
+          tr("This hook configuration requires a dummy-capable executor."));
+      return;
+    }
     if (node == resolved_nodes.end() || position < 0 || position > 1 ||
-        !validHookOptions(hook)) {
+        !validHookOptions(hook, _tree.supports_dummy_hooks)) {
       _info->setText(tr("The configuration contains an invalid node or hook."));
       return;
     }

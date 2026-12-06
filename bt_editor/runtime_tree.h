@@ -18,6 +18,7 @@ struct RuntimeTree {
   std::vector<RuntimeSubtree> subtrees;
   std::unordered_map<int, RuntimeNodeLocation> nodes_by_uid;
   QString library_version;
+  bool supports_dummy_hooks = false;
 };
 
 // Parse the instance XML emitted by Groot2Publisher and FileLogger2.

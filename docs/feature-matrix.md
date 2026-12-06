@@ -11,10 +11,11 @@ Workbench targets Linux with Qt 6. The comparison covers publicly documented edi
 | XML options and diagnostics | Legacy XML syntax | Explicit XML tag preference, empty-port omission, configurable port checks, script editor, and subtree cycle and missing-reference diagnostics | Legacy syntax, XML preferences, pre/post scripts, and hierarchy warnings |
 | Appearance, help, image export | SVG export | Light, dark, darker and custom palettes, keyboard shortcut dialog, and SVG, PNG and JPEG export | Themes, shortcuts and graph images |
 | Real-time monitoring | Legacy publisher and v3 snapshots | Runtime subtree instances, status, structured Blackboard scopes and `.btlog` recording | Runtime execution, Blackboard and recording |
-| Execution control | None | Breakpoints, return-status replacement, hook presets, optional zoom, and quick Continue/Success/Failure controls | Breakpoints, fault injection and dummy substitutions |
+| Execution control | None | Breakpoints, return-status replacement, hook presets, optional zoom, and quick Continue/Success/Failure controls | Breakpoints and fault injection |
+| Runtime dummy nodes | None | The patched 4.11.1 executor can bypass any node's normal tick and return a fixed success or failure, including for threaded actions and composite nodes | Runtime dummy substitutions |
 | Replay and profiling | Legacy `.fbl` replay | `.btlog` and SQLite replay, speed control, include/exclude and time filters, JSON export, timeline zoom, running durations and status counts | Replay speeds, transition filters, query export, timeline zoom and running duration |
 | Large trees and logs | No measured performance baseline | Automated cases exceed 1,000 tree nodes and 250,000 transitions | Large-tree search and monitoring |
 
-The stock threaded action in the pinned 4.11.1 runtime bypasses the publisher hook callbacks. [Monitor guide](monitor.md)
+The dummy mode requires the Workbench runtime patch on the executor. Stock 4.11.1 publishers provide their standard monitoring and hook behavior. [Monitor guide](monitor.md#run-a-node-as-a-dummy)
 
 The comparison excludes the vendor's activation and subscription services. Workbench supplies built-in log readers. The public changelog previewed a third-party plugin API without publishing its interface. [Verification record](verification.md)

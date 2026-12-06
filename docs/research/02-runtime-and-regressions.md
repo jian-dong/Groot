@@ -61,3 +61,16 @@ REA `inspect_elf_dependencies` with `detail: summary` inspected the rebuilt rele
 | Monitor disabled | `8972a075b4c44b56ab6b04263752463567be000ffd0ba9e9a4eec60ef3643688` | `ev_7ec569e10ea51cefb0865af7e904cb324c3ec2da03c50843eaa158888baa6aa0` |
 
 Both executables declare Qt 6 and SQLite. The default executable also declares `libzmq.so.5`. No BehaviorTree.CPP shared library appears in either list. These static observations do not identify the revision of statically linked objects or prove wire compatibility. The CMake pin and the real-runtime CTest fixtures cover those checks.
+
+## Runtime dummy hooks
+
+The monitor-enabled build used public BehaviorTree.CPP 4.11.1 at `365b2e499d34ba1220588188a7aa045158909b0f` with the [Workbench patch](../../patches/behavior-tree-cpp-dummy.patch). The source checkout passed `git apply --check` and remained clean after configuration. The no-monitor build used the same revision without the patch.
+
+`nm -C` and `readelf --debug-dump=frames` located the corresponding function names and unwind row indices in the rebuilt `monitor_test` executable. REA `inspect_elf_unwind_ranges` examined the same ELF at offsets 2564 and 3565 with a limit of one row per call. The executable SHA-256 was `3187bcfd715b6dd7c4d1bd91a9a1f99505928d99ed94e49be39a17a69c306713`.
+
+| Function found in `.eh_frame` | REA evidence |
+| --- | --- |
+| `BT::ThreadedAction::executeTickImpl()` | `ev_9230f599dd45e396cbb1d9d8ed18cb22f78bdb3730f8a7168f0d6350e00ff372` |
+| `BT::TreeNode::executeTick()` | `ev_3b3589744d6492c991699c22909e99762b1f262b85eadadda207621751993355` |
+
+The ELF inspection identifies linked functions. The `nodeReplacement` and `dummyStopsRunningBranch` cases establish behavior over a real loopback publisher, including cancellation of an active threaded action, restoration and output remapping. The fixtures use cooperating actions and do not measure cancellation latency for other executors.

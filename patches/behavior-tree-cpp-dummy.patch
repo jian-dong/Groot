@@ -1,0 +1,609 @@
+diff --git a/include/behaviortree_cpp/action_node.h b/include/behaviortree_cpp/action_node.h
+index 43cf6d2..dd28328 100644
+--- a/include/behaviortree_cpp/action_node.h
++++ b/include/behaviortree_cpp/action_node.h
+@@ -28,7 +28,7 @@ namespace BT
+ 
+ /**
+  * @brief The ActionNodeBase is the base class to use to create any kind of action.
+- * A particular derived class is free to override executeTick() as needed.
++ * A particular derived class is free to override executeTickImpl() as needed.
+  *
+  */
+ class ActionNodeBase : public LeafNode
+@@ -64,14 +64,15 @@ public:
+   SyncActionNode(SyncActionNode&&) = delete;
+   SyncActionNode& operator=(SyncActionNode&&) = delete;
+ 
+-  /// throws if the derived class return RUNNING.
+-  virtual NodeStatus executeTick() override;
+-
+   /// You don't need to override this
+   virtual void halt() override final
+   {
+     resetStatus();
+   }
++
++protected:
++  /// Throws if the derived class returns RUNNING.
++  NodeStatus executeTickImpl() override;
+ };
+ 
+ /**
+@@ -139,11 +140,12 @@ public:
+     return halt_requested_.load();
+   }
+ 
+-  // This method spawn a new thread. Do NOT remove the "final" keyword.
+-  virtual NodeStatus executeTick() override final;
+-
+   virtual void halt() override;
+ 
++protected:
++  // Spawns the worker thread.
++  NodeStatus executeTickImpl() final;
++
+ private:
+   std::exception_ptr exptr_;
+   std::atomic_bool halt_requested_ = false;
+@@ -221,9 +223,6 @@ public:
+   /// Use this method to return RUNNING and temporary "pause" the Action.
+   void setStatusRunningAndYield();
+ 
+-  // This method triggers the TickEngine. Do NOT remove the "final" keyword.
+-  virtual NodeStatus executeTick() override final;
+-
+   // Used internally, but it needs to be public
+   void tickImpl();
+ 
+@@ -241,6 +240,8 @@ public:
+   void halt() override;
+ 
+ protected:
++  NodeStatus executeTickImpl() final;
++
+   struct Pimpl;  // The Pimpl idiom
+   std::unique_ptr<Pimpl> _p;
+ 
+diff --git a/include/behaviortree_cpp/decorator_node.h b/include/behaviortree_cpp/decorator_node.h
+index 3c9694d..c354199 100644
+--- a/include/behaviortree_cpp/decorator_node.h
++++ b/include/behaviortree_cpp/decorator_node.h
+@@ -47,11 +47,12 @@ public:
+     return NodeType::DECORATOR;
+   }
+ 
+-  NodeStatus executeTick() override;
+-
+   /// Set the status of the child to IDLE.
+   /// also send a halt() signal to a RUNNING child
+   void resetChild();
++
++protected:
++  NodeStatus executeTickImpl() override;
+ };
+ 
+ /**
+diff --git a/include/behaviortree_cpp/loggers/groot2_protocol.h b/include/behaviortree_cpp/loggers/groot2_protocol.h
+index 67afd27..95bb878 100644
+--- a/include/behaviortree_cpp/loggers/groot2_protocol.h
++++ b/include/behaviortree_cpp/loggers/groot2_protocol.h
+@@ -101,6 +101,8 @@ inline const char* ToString(const RequestType& type)
+ }
+ 
+ constexpr uint8_t kProtocolID = 2;
++// The publisher advertises support for the DUMMY mode on its FULLTREE XML root.
++inline constexpr char kDummyHookAttribute[] = "BTCPP_dummy_hook";
+ using TreeUniqueUUID = std::array<char, 16>;
+ 
+ struct RequestHeader
+@@ -223,7 +225,8 @@ struct Hook
+   enum class Mode
+   {
+     BREAKPOINT = 0,
+-    REPLACE = 1
++    REPLACE = 1,
++    DUMMY = 2
+   };
+ 
+   // interactive breakpoints are unblocked using unlockBreakpoint()
+@@ -233,6 +236,7 @@ struct Hook
+   std::condition_variable wakeup;
+ 
+   std::mutex mutex;
++  size_t revision = 0;
+ 
+   // set to true to unlock an interactive breakpoint
+   bool ready = false;
+diff --git a/include/behaviortree_cpp/tree_node.h b/include/behaviortree_cpp/tree_node.h
+index dca440a..7e8e8ac 100644
+--- a/include/behaviortree_cpp/tree_node.h
++++ b/include/behaviortree_cpp/tree_node.h
+@@ -188,7 +188,7 @@ public:
+   virtual ~TreeNode();
+ 
+   /// The method that should be used to invoke tick() and setStatus();
+-  virtual BT::NodeStatus executeTick();
++  virtual BT::NodeStatus executeTick() final;
+ 
+   void haltNode();
+ 
+@@ -252,6 +252,10 @@ public:
+      */
+   void setPreTickFunction(PreTickCallback callback);
+ 
++  /// A completed result replaces the entire execution of this node.
++  /// An empty callback restores normal dispatch.
++  void setTickReplacementFunction(PreTickCallback callback);
++
+   /**
+    * This method attaches to the TreeNode a callback with signature:
+    *
+@@ -426,6 +430,9 @@ public:
+   }
+ 
+ protected:
++  /// Node-specific execution, dispatched by executeTick().
++  virtual NodeStatus executeTickImpl();
++
+   friend class BehaviorTreeFactory;
+   friend class DecoratorNode;
+   friend class ControlNode;
+diff --git a/src/action_node.cpp b/src/action_node.cpp
+index bda304e..6f923e5 100644
+--- a/src/action_node.cpp
++++ b/src/action_node.cpp
+@@ -64,9 +64,9 @@ SyncActionNode::SyncActionNode(const std::string& name, const NodeConfig& config
+   : ActionNodeBase(name, config)
+ {}
+ 
+-NodeStatus SyncActionNode::executeTick()
++NodeStatus SyncActionNode::executeTickImpl()
+ {
+-  auto stat = ActionNodeBase::executeTick();
++  auto stat = ActionNodeBase::executeTickImpl();
+   if(stat == NodeStatus::RUNNING)
+   {
+     throw LogicError("SyncActionNode MUST never return RUNNING");
+@@ -112,7 +112,7 @@ void CoroActionNode::setStatusRunningAndYield()
+   mco_yield(_p->coro);
+ }
+ 
+-NodeStatus CoroActionNode::executeTick()
++NodeStatus CoroActionNode::executeTickImpl()
+ {
+   // create a new coroutine, if necessary
+   if(_p->coro == nullptr)
+@@ -144,7 +144,7 @@ NodeStatus CoroActionNode::executeTick()
+ 
+ void CoroActionNode::tickImpl()
+ {
+-  setStatus(TreeNode::executeTick());
++  setStatus(TreeNode::executeTickImpl());
+ }
+ 
+ void CoroActionNode::halt()
+@@ -207,13 +207,13 @@ void StatefulActionNode::halt()
+   resetStatus();  // might be redundant
+ }
+ 
+-NodeStatus BT::ThreadedAction::executeTick()
++NodeStatus BT::ThreadedAction::executeTickImpl()
+ {
+   using lock_type = std::unique_lock<std::mutex>;
+ 
+-  // This method overrides TreeNode::executeTick(), so it must handle the
++  // This method overrides TreeNode::executeTickImpl(), so it must handle the
+   // pre-conditions (_skipIf, _failureIf, _successIf, _while) and the
+-  // post-conditions itself, as TreeNode::executeTick() does.
++  // post-conditions itself, as TreeNode::executeTickImpl() does.
+   if(auto precond = checkPreConditions())
+   {
+     const NodeStatus precond_status = precond.value();
+diff --git a/src/decorator_node.cpp b/src/decorator_node.cpp
+index 993ef27..e076061 100644
+--- a/src/decorator_node.cpp
++++ b/src/decorator_node.cpp
+@@ -74,9 +74,9 @@ NodeStatus SimpleDecoratorNode::tick()
+   return tick_functor_(child()->executeTick(), *this);
+ }
+ 
+-NodeStatus DecoratorNode::executeTick()
++NodeStatus DecoratorNode::executeTickImpl()
+ {
+-  const NodeStatus status = TreeNode::executeTick();
++  const NodeStatus status = TreeNode::executeTickImpl();
+   // Safety net for the decorators that don't reset a completed child.
+   // Not applied while the decorator is RUNNING: an asynchronous child
+   // (ThreadedAction) may complete right after tick() has seen it RUNNING, and
+diff --git a/src/loggers/groot2_publisher.cpp b/src/loggers/groot2_publisher.cpp
+index 27bdc37..d657a8d 100644
+--- a/src/loggers/groot2_publisher.cpp
++++ b/src/loggers/groot2_publisher.cpp
+@@ -1,5 +1,6 @@
+ #include "behaviortree_cpp/loggers/groot2_publisher.h"
+ 
++#include "tinyxml2.h"
+ #include "zmq_addon.hpp"
+ 
+ #include "behaviortree_cpp/loggers/groot2_protocol.h"
+@@ -76,8 +77,8 @@ struct Groot2Publisher::PImpl
+     publisher.set(zmq::sockopt::sndtimeo, timeout_ms);
+   }
+ 
+-  /// Body of the pre/post tick callback installed by insertHook().
+-  NodeStatus runHook(const Monitor::Hook::Ptr& hook, TreeNode& node);
++  /// Body of the tick callback installed by insertHook().
++  NodeStatus runHook(const Monitor::Hook::Ptr& hook, TreeNode& node, bool dummy);
+ 
+   unsigned server_port = 0;
+   std::string server_address;
+@@ -129,7 +130,17 @@ Groot2Publisher::Groot2Publisher(const BT::Tree& tree, unsigned server_port,
+   : StatusChangeLogger(), _p(std::make_unique<PImpl>())
+ {
+   _p->server_port = server_port;
+-  _p->tree_xml = WriteTreeToXML(tree, true, true);
++  const auto xml = WriteTreeToXML(tree, true, true);
++  tinyxml2::XMLDocument document;
++  if(document.Parse(xml.c_str(), xml.size()) != tinyxml2::XML_SUCCESS ||
++     !document.RootElement())
++  {
++    throw RuntimeError("Could not serialize the publisher tree");
++  }
++  document.RootElement()->SetAttribute(Monitor::kDummyHookAttribute, 1);
++  tinyxml2::XMLPrinter printer;
++  document.Print(&printer);
++  _p->tree_xml = printer.CStr();
+ 
+   //-------------------------------
+   // Prepare the status buffer
+@@ -357,48 +368,82 @@ void Groot2Publisher::serverLoop()
+             continue;
+           }
+ 
+-          auto InsertHook = [this](nlohmann::json const& json) {
+-            uint16_t const node_uid = details::JsonToInteger<uint16_t>(json.at("uid"));
+-            int const position = details::JsonToInteger<int>(json.at("position"));
+-            Position const pos = static_cast<Position>(position);
++          using Hook = Monitor::Hook;
++          auto received = nlohmann::json::parse(requestMsg[1].to_string());
++          if(!received.is_array())
++          {
++            received = nlohmann::json::array({ std::move(received) });
++          }
+ 
+-            if(auto hook = getHook(pos, node_uid))
++          // Validate the entire batch before changing any installed hook.
++          std::vector<Hook::Ptr> commands;
++          for(const auto& json : received)
++          {
++            auto command = std::make_shared<Hook>();
++            Monitor::from_json(json, *command);
++            const auto node = _p->nodes_by_uid.find(command->node_uid);
++            if(node == _p->nodes_by_uid.end() || node->second.expired())
++            {
++              throw RuntimeError("Node ID not found");
++            }
++            const auto position = command->position;
++            const auto mode = command->mode;
++            const bool valid_phase =
++                position == Position::PRE || position == Position::POST;
++            const bool valid_mode = mode == Hook::Mode::BREAKPOINT ||
++                                    mode == Hook::Mode::REPLACE ||
++                                    (mode == Hook::Mode::DUMMY && position == Position::PRE);
++            const bool valid_status = mode != Hook::Mode::DUMMY ||
++                                      isStatusCompleted(command->desired_status);
++            if(!valid_phase || !valid_mode || !valid_status)
+             {
+-              std::unique_lock<std::mutex> lk(hook->mutex);
+-              const bool was_interactive =
+-                  (hook->mode == Monitor::Hook::Mode::BREAKPOINT);
+-              BT::Monitor::from_json(json, *hook);
++              throw RuntimeError("Invalid hook phase, mode or status");
++            }
++            commands.push_back(std::move(command));
++          }
+ 
+-              // if it WAS interactive and it is not anymore, unlock it
+-              if(was_interactive && (hook->mode == Monitor::Hook::Mode::REPLACE))
++          for(const auto& command : commands)
++          {
++            bool change_callback = false;
++            {
++              const std::unique_lock map_lk(_p->hooks_map_mutex);
++              const auto& hooks = command->position == Position::PRE ? _p->pre_hooks :
++                                                                      _p->post_hooks;
++              if(const auto current = hooks.find(command->node_uid); current != hooks.end())
+               {
+-                hook->ready = true;
+-                lk.unlock();
+-                hook->wakeup.notify_all();
++                const auto& hook = current->second;
++                std::unique_lock lk(hook->mutex);
++                change_callback = (hook->mode == Hook::Mode::DUMMY) !=
++                                  (command->mode == Hook::Mode::DUMMY);
++                if(!change_callback)
++                {
++                  const bool wake = hook->mode == Hook::Mode::BREAKPOINT &&
++                                    command->mode == Hook::Mode::REPLACE;
++                  ++hook->revision;
++                  hook->enabled = command->enabled;
++                  hook->mode = command->mode;
++                  hook->remove_when_done = command->remove_when_done;
++                  hook->desired_status = command->desired_status;
++                  if(wake || !hook->enabled)
++                  {
++                    hook->ready = wake;
++                    lk.unlock();
++                    hook->wakeup.notify_all();
++                  }
++                  continue;
++                }
+               }
+             }
+-            else  // if not found, create a new one
++            if(change_callback)
+             {
+-              auto new_hook = std::make_shared<Monitor::Hook>();
+-              BT::Monitor::from_json(json, *new_hook);
+-              insertHook(new_hook);
++              // Dummy hooks use a separate execution callback.
++              removeHook(command->position, command->node_uid);
+             }
+-          };
+-
+-          auto const received_json = nlohmann::json::parse(requestMsg[1].to_string());
+-
+-          // the json may contain a Hook or an array of Hooks
+-          if(received_json.is_array())
+-          {
+-            for(auto const& json : received_json)
++            if(!insertHook(command))
+             {
+-              InsertHook(json);
++              throw RuntimeError("Node ID no longer available");
+             }
+           }
+-          else
+-          {
+-            InsertHook(received_json);
+-          }
+         }
+         break;
+ 
+@@ -583,6 +628,11 @@ void BT::Groot2Publisher::enableAllHooks(bool enable)
+     {
+       const auto& hook = entry.second;
+       std::unique_lock lk(hook->mutex);
++      if(hook->mode == Monitor::Hook::Mode::DUMMY && enable)
++      {
++        // Reconnecting may restore ordinary hooks, but cannot reactivate a dummy.
++        continue;
++      }
+       hook->enabled = enable;
+       // when disabling, remember to wake up blocked ones
+       if(!hook->enabled && hook->mode == Monitor::Hook::Mode::BREAKPOINT)
+@@ -689,20 +739,28 @@ bool Groot2Publisher::insertHook(std::shared_ptr<Monitor::Hook> hook)
+     return false;
+   }
+ 
+-  auto injectedCallback = [hook, this, gate = _p->hook_gate](TreeNode& node) {
++  const bool dummy = hook->mode == Monitor::Hook::Mode::DUMMY;
++  auto injectedCallback = [hook, this, dummy, gate = _p->hook_gate](TreeNode& node) {
+     if(!gate->tryStart())
+     {
+       return NodeStatus::SKIPPED;
+     }
+     const details::CallbackGate::Guard callback_guard(gate);
+-    return _p->runHook(hook, node);
++    return _p->runHook(hook, node, dummy);
+   };
+ 
+   const std::unique_lock lk(_p->hooks_map_mutex);
+   if(hook->position == Position::PRE)
+   {
+     _p->pre_hooks[node_uid] = hook;
+-    node->setPreTickFunction(injectedCallback);
++    if(dummy)
++    {
++      node->setTickReplacementFunction(std::move(injectedCallback));
++    }
++    else
++    {
++      node->setPreTickFunction(std::move(injectedCallback));
++    }
+   }
+   else
+   {
+@@ -714,35 +772,40 @@ bool Groot2Publisher::insertHook(std::shared_ptr<Monitor::Hook> hook)
+   return true;
+ }
+ 
+-NodeStatus Groot2Publisher::PImpl::runHook(const Monitor::Hook::Ptr& hook, TreeNode& node)
++NodeStatus Groot2Publisher::PImpl::runHook(const Monitor::Hook::Ptr& hook, TreeNode& node,
++                                         bool dummy)
+ {
++  if(!dummy)
+   {
+-    const std::unique_lock lk(hook->mutex);
+-    if(!hook->enabled)
+     {
+-      return NodeStatus::SKIPPED;
++      const std::unique_lock lk(hook->mutex);
++      if(!hook->enabled)
++      {
++        return NodeStatus::SKIPPED;
++      }
+     }
+-  }
+ 
+-  // Notify that a breakpoint was reached, using the publisher socket.
+-  // ZeroMQ sockets must not be used concurrently from multiple callbacks.
+-  try
+-  {
+-    const std::lock_guard publisher_lk(publisher_mutex);
+-    const Monitor::RequestHeader breakpoint_request(Monitor::BREAKPOINT_REACHED);
+-    zmq::multipart_t request_msg;
+-    request_msg.addstr(Monitor::SerializeHeader(breakpoint_request));
+-    request_msg.addstr(std::to_string(hook->node_uid));
+-    request_msg.send(publisher);
+-  }
+-  catch(const zmq::error_t&)
+-  {
+-    return NodeStatus::SKIPPED;
++    // Notify that a breakpoint was reached, using the publisher socket.
++    // ZeroMQ sockets must not be used concurrently from multiple callbacks.
++    try
++    {
++      const std::lock_guard publisher_lk(publisher_mutex);
++      const Monitor::RequestHeader breakpoint_request(Monitor::BREAKPOINT_REACHED);
++      zmq::multipart_t request_msg;
++      request_msg.addstr(Monitor::SerializeHeader(breakpoint_request));
++      request_msg.addstr(std::to_string(hook->node_uid));
++      request_msg.send(publisher);
++    }
++    catch(const zmq::error_t&)
++    {
++      return NodeStatus::SKIPPED;
++    }
+   }
+ 
+   bool remove_when_done = false;
+   NodeStatus desired_status = NodeStatus::SKIPPED;
+   Position position = Position::PRE;
++  size_t revision = 0;
+   {
+     std::unique_lock lk(hook->mutex);
+     // wait until someone wakes us up. The predicate makes this robust to the
+@@ -764,6 +827,7 @@ NodeStatus Groot2Publisher::PImpl::runHook(const Monitor::Hook::Ptr& hook, TreeN
+     position = hook->position;
+     if(remove_when_done)
+     {
++      revision = hook->revision;
+       // A TreeNode may already have copied this callback before it is removed.
+       // Keep such stale copies from executing the one-shot hook again.
+       hook->enabled = false;
+@@ -779,8 +843,17 @@ NodeStatus Groot2Publisher::PImpl::runHook(const Monitor::Hook::Ptr& hook, TreeN
+     auto hook_it = hooks->find(hook->node_uid);
+     if(hook_it != hooks->end() && hook_it->second == hook)
+     {
++      const std::unique_lock hook_lk(hook->mutex);
++      if(hook->revision != revision)
++      {
++        return desired_status;
++      }
+       hooks->erase(hook_it);
+-      if(position == Position::PRE)
++      if(dummy)
++      {
++        node.setTickReplacementFunction({});
++      }
++      else if(position == Position::PRE)
+       {
+         node.setPreTickFunction({});
+       }
+@@ -815,6 +888,10 @@ bool Groot2Publisher::unlockBreakpoint(Position pos, uint16_t node_uid, NodeStat
+ 
+   {
+     std::unique_lock<std::mutex> lk(hook->mutex);
++    if(hook->mode == Monitor::Hook::Mode::DUMMY)
++    {
++      return false;
++    }
+     hook->desired_status = result;
+     hook->remove_when_done |= remove;
+     if(hook->mode == Monitor::Hook::Mode::BREAKPOINT)
+@@ -842,6 +919,7 @@ bool Groot2Publisher::removeHook(Position pos, uint16_t node_uid)
+ 
+   Monitor::Hook::Ptr hook;
+   bool notify_breakpoint = false;
++  bool dummy = false;
+   {
+     const std::unique_lock lk(_p->hooks_map_mutex);
+     auto* hooks = pos == Position::PRE ? &_p->pre_hooks : &_p->post_hooks;
+@@ -858,10 +936,15 @@ bool Groot2Publisher::removeHook(Position pos, uint16_t node_uid)
+       const std::unique_lock hook_lk(hook->mutex);
+       hook->enabled = false;
+       notify_breakpoint = hook->mode == Monitor::Hook::Mode::BREAKPOINT;
++      dummy = hook->mode == Monitor::Hook::Mode::DUMMY;
+     }
+ 
+     hooks->erase(hook_it);
+-    if(pos == Position::PRE)
++    if(dummy)
++    {
++      node->setTickReplacementFunction({});
++    }
++    else if(pos == Position::PRE)
+     {
+       node->setPreTickFunction({});
+     }
+diff --git a/src/tree_node.cpp b/src/tree_node.cpp
+index b1f1b93..c10dd76 100644
+--- a/src/tree_node.cpp
++++ b/src/tree_node.cpp
+@@ -46,6 +46,7 @@ struct TreeNode::PImpl
+   TickMonitorCallback tick_monitor_callback;
+ 
+   std::mutex callback_injection_mutex;
++  PreTickCallback tick_replacement;
+ 
+   std::shared_ptr<WakeUpSignal> wake_up;
+ 
+@@ -69,6 +70,30 @@ TreeNode& TreeNode::operator=(TreeNode&& other) noexcept
+ TreeNode::~TreeNode() = default;
+ 
+ NodeStatus TreeNode::executeTick()
++{
++  PreTickCallback replacement;
++  {
++    const std::scoped_lock lk(_p->callback_injection_mutex);
++    replacement = _p->tick_replacement;
++  }
++  if(replacement)
++  {
++    const auto result = replacement(*this);
++    if(isStatusCompleted(result))
++    {
++      // Stop any work started on an earlier tick before returning the dummy result.
++      if(status() == NodeStatus::RUNNING)
++      {
++        haltNode();
++      }
++      setStatus(result);
++      return result;
++    }
++  }
++  return executeTickImpl();
++}
++
++NodeStatus TreeNode::executeTickImpl()
+ {
+   auto new_status = _p->status;
+   PreTickCallback pre_tick;
+@@ -414,6 +439,12 @@ void TreeNode::setPreTickFunction(PreTickCallback callback)
+   _p->pre_tick_callback = std::move(callback);
+ }
+ 
++void TreeNode::setTickReplacementFunction(PreTickCallback callback)
++{
++  const std::unique_lock lk(_p->callback_injection_mutex);
++  _p->tick_replacement = std::move(callback);
++}
++
+ void TreeNode::setPostTickFunction(PostTickCallback callback)
+ {
+   const std::unique_lock lk(_p->callback_injection_mutex);
+diff --git a/tests/gtest_decorator.cpp b/tests/gtest_decorator.cpp
+index ed5c7ef..6c6997d 100644
+--- a/tests/gtest_decorator.cpp
++++ b/tests/gtest_decorator.cpp
+@@ -741,7 +741,7 @@ TEST(Decorator, ChildCompletedAfterTickIsNotDiscarded)
+     {
+       setStatus(NodeStatus::SUCCESS);
+     }
+-    NodeStatus executeTick() override
++    NodeStatus executeTickImpl() override
+     {
+       if(status() == NodeStatus::IDLE)
+       {

@@ -28,6 +28,7 @@ RuntimeTree parseRuntimeTree(const QByteArray& xml) {
   models.insert(BuiltinNodeModels().begin(), BuiltinNodeModels().end());
   RuntimeTree result;
   result.library_version = root.attribute("BTCPP_version");
+  result.supports_dummy_hooks = root.attribute("BTCPP_dummy_hook") == "1";
   QSet<QString> tab_names;
 
   for (auto element = root.firstChildElement("BehaviorTree"); !element.isNull();
