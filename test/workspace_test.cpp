@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <string_view>
 
 #include "bt_editor/mainwindow.h"
 #include "bt_editor/models/BehaviorTreeNodeModel.hpp"
@@ -395,12 +396,13 @@ TEST(WorkspaceTest, projectProtectsExternalChanges) {
   project.captureBaseline(combined);
   project.moveTree("Start", moved);
   writeFile(nested, tree + "\n<!-- external edit -->");
-  ASSERT_THROW(project.save(combined), std::exception);
+  ASSERT_THROW(project.save({combined, {}, BuiltinNodeModels()}),
+               std::exception);
   ASSERT_EQ(readFile(path), manifest);
   ASSERT_TRUE(!QFileInfo::exists(moved));
   ASSERT_TRUE(readFile(nested).endsWith("<!-- external edit -->"));
   writeFile(nested, tree);
-  project.save(combined);
+  project.save({combined, {}, BuiltinNodeModels()});
   ASSERT_EQ(TreeProject::open(path).treeFiles().value("Start"), moved);
   ASSERT_TRUE(readFile(path).contains("Moved.xml"));
   ASSERT_TRUE(readFile(moved).contains("AlwaysSuccess"));
@@ -408,6 +410,94 @@ TEST(WorkspaceTest, projectProtectsExternalChanges) {
   writeFile(nested,
             R"(<root BTCPP_format="4"><include path="entry.btproj"/></root>)");
   ASSERT_THROW(TreeProject::open(path), std::exception);
+}
+
+TEST(WorkspaceTest, saveUsesTheActiveTreesFileAndPreservesOtherEdits) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  const auto entry = directory.filePath("entry.btproj");
+  const auto first = directory.filePath("First.xml");
+  const auto second = directory.filePath("Second.xml");
+  writeFile(entry, R"(<root BTCPP_format="4" main_tree_to_execute="First">
+    <include path="First.xml"/><include path="Second.xml"/></root>)");
+  writeFile(first, R"(<root BTCPP_format="4"><BehaviorTree ID="First">
+    <AlwaysSuccess name="OriginalFirst"/></BehaviorTree></root>)");
+  writeFile(second, R"(<root BTCPP_format="4"><BehaviorTree ID="Second">
+    <AlwaysSuccess name="OriginalSecond"/></BehaviorTree></root>)");
+
+  auto project = TreeProject::open(entry);
+  auto document = project.combinedDocument();
+  project.captureBaseline(document.cloneNode(true).toDocument());
+  const auto first_tree =
+      document.documentElement().firstChildElement("BehaviorTree");
+  auto first_node = first_tree.firstChildElement();
+  auto second_node =
+      first_tree.nextSiblingElement("BehaviorTree").firstChildElement();
+  first_node.setAttribute("name", "EditedFirst");
+  second_node.setAttribute("name", "EditedSecond");
+
+  const TreeProject::SaveSnapshot incomplete{
+      document, {"Second"}, BuiltinNodeModels()};
+  EXPECT_EQ(project.save(incomplete, QString("First")), first);
+  EXPECT_TRUE(readFile(first).contains("EditedFirst"));
+  EXPECT_TRUE(readFile(second).contains("OriginalSecond"));
+  EXPECT_TRUE(project.hasChanges(document));
+  EXPECT_THROW(project.save(incomplete), std::exception);
+  EXPECT_TRUE(readFile(second).contains("OriginalSecond"));
+
+  const TreeProject::SaveSnapshot complete{document, {}, BuiltinNodeModels()};
+  EXPECT_EQ(project.save(complete), entry);
+  EXPECT_TRUE(readFile(second).contains("EditedSecond"));
+  EXPECT_FALSE(project.hasChanges(document));
+}
+
+TEST(WorkspaceTest, failedProjectCommitRestoresEarlierWrites) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  ASSERT_TRUE(QDir(directory.path()).mkdir("real"));
+  ASSERT_TRUE(
+      QFile::link(directory.filePath("real"), directory.filePath("alias")));
+  const auto entry = directory.filePath("entry.btproj");
+  const auto source = directory.filePath("A-source.xml");
+  const QByteArray manifest =
+      R"(<root BTCPP_format="4" main_tree_to_execute="First">
+    <include path="A-source.xml"/></root>)";
+  const QByteArray original = R"(<root BTCPP_format="4">
+    <BehaviorTree ID="First"><AlwaysSuccess/></BehaviorTree>
+    <BehaviorTree ID="Second"><AlwaysFailure/></BehaviorTree></root>)";
+  writeFile(entry, manifest);
+  writeFile(source, original);
+
+  auto project = TreeProject::open(entry);
+  const auto combined = project.combinedDocument();
+  project.captureBaseline(combined);
+  const auto real = directory.filePath("real/Move.xml");
+  const auto alias = directory.filePath("alias/Move.xml");
+  project.moveTree("First", real);
+  project.moveTree("Second", alias);
+  const TreeProject::SaveSnapshot snapshot{combined, {}, BuiltinNodeModels()};
+
+  // Both destinations are absent during staging. Replacing the first creates
+  // the second path through the alias, after the original source was written.
+  try {
+    project.save(snapshot);
+    ADD_FAILURE() << "Expected the aliased destination to interrupt commit";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string_view(error.what()).find("It changed on disk."),
+              std::string_view::npos);
+  }
+  EXPECT_EQ(readFile(source), original);
+  EXPECT_EQ(readFile(entry), manifest);
+  EXPECT_FALSE(QFileInfo::exists(real));
+  EXPECT_TRUE(project.hasChanges(combined));
+
+  const auto retry_destination = directory.filePath("real/Second.xml");
+  project.moveTree("Second", retry_destination);
+  EXPECT_EQ(project.save(snapshot), entry);
+  const auto reopened = TreeProject::open(entry);
+  EXPECT_EQ(reopened.treeFiles().value("First"), real);
+  EXPECT_EQ(reopened.treeFiles().value("Second"), retry_destination);
+  EXPECT_FALSE(project.hasChanges(combined));
 }
 
 TEST(WorkspaceTest, largeTree) {

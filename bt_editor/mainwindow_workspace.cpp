@@ -786,63 +786,31 @@ bool MainWindow::loadReplayFile(const QString& path, QString* error) {
   return _replay_widget->openLogFile(path, error);
 }
 
-bool MainWindow::validateForSave(QString* error, const QString& file) const {
-  error->clear();
-  if (_tab_info.empty()) {
-    *error = tr("Create a behavior tree before saving.");
-    return false;
-  }
-  const auto sources =
-      _project ? _project->treeFiles() : QMap<QString, QString>{};
+TreeProject::SaveSnapshot MainWindow::saveSnapshot() const {
+  QStringList incomplete;
   for (const auto& [name, tab] : _tab_info) {
-    if (!file.isEmpty() && sources.value(name, _project->entryPath()) != file) {
-      continue;
-    }
     if (!tab->containsValidTree()) {
-      *error = tr("Tree '%1' has unconnected nodes or an incomplete branch.")
-                   .arg(name);
-      return false;
+      incomplete.append(name);
     }
   }
-  auto document = buildEditorDocument();
-  if (!file.isEmpty()) {
-    auto root = document.documentElement();
-    const auto entry = _project->entryPath();
-    for (auto tree = root.firstChildElement("BehaviorTree"); !tree.isNull();) {
-      const auto next = tree.nextSiblingElement("BehaviorTree");
-      if (sources.value(tree.attribute("ID"), entry) != file) {
-        root.removeChild(tree);
-      }
-      tree = next;
-    }
-  }
-  try {
-    VerifyXml4(document, _treenode_models, false, _validate_ports,
-               file.isEmpty());
-  } catch (const std::exception& exception) {
-    *error = QString::fromUtf8(exception.what());
-    return false;
-  }
-  return true;
+  return {buildEditorDocument(), incomplete, _treenode_models, _validate_ports};
 }
 
 bool MainWindow::saveTreeProject(QString* error) {
-  return saveProjectFile({}, error);
+  return saveProjectFile(std::nullopt, error);
 }
 
-bool MainWindow::saveProjectFile(const QString& file, QString* error) {
-  QString validation;
-  if (!_project || !validateForSave(&validation, file)) {
-    return reportError(
-        this, tr("Could not save Behavior Tree"),
-        _project ? validation : tr("Open or create a project first."), error);
+bool MainWindow::saveProjectFile(const std::optional<QString>& active_tree,
+                                 QString* error) {
+  if (!_project) {
+    return reportError(this, tr("Could not save Behavior Tree"),
+                       tr("Open or create a project first."), error);
   }
   try {
-    _project->save(buildEditorDocument(), file);
+    const auto saved = _project->save(saveSnapshot(), active_tree);
     if (error) {
       error->clear();
     }
-    const auto saved = file.isEmpty() ? _project->entryPath() : file;
     statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(saved).fileName()),
                              3000);
     refreshProjectFiles();
@@ -854,9 +822,12 @@ bool MainWindow::saveProjectFile(const QString& file, QString* error) {
 }
 
 void MainWindow::saveTreeAs(bool project) {
-  QString validation;
-  if (!validateForSave(&validation)) {
-    reportError(this, tr("Could not save Behavior Tree"), validation, nullptr);
+  const auto snapshot = saveSnapshot();
+  try {
+    TreeProject::validateDocument(snapshot);
+  } catch (const std::exception& exception) {
+    reportError(this, tr("Could not save Behavior Tree"),
+                QString::fromUtf8(exception.what()), nullptr);
     return;
   }
   QSettings settings;
@@ -873,7 +844,7 @@ void MainWindow::saveTreeAs(bool project) {
   if (!path.endsWith(extension, Qt::CaseInsensitive)) {
     path += extension;
   }
-  const auto bytes = saveToXML().toUtf8();
+  const auto bytes = xmlDocumentToString(snapshot.document).toUtf8();
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
       !file.commit()) {
@@ -886,7 +857,7 @@ void MainWindow::saveTreeAs(bool project) {
   if (project || !_project) {
     try {
       auto opened = TreeProject::open(path);
-      opened.captureBaseline(buildEditorDocument());
+      opened.captureBaseline(snapshot.document);
       _project = std::make_shared<TreeProject>(std::move(opened));
       _current_state.project = _project;
       setWindowFilePath(path);

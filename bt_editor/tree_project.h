@@ -3,12 +3,21 @@
 #include <QDomDocument>
 #include <QMap>
 #include <QStringList>
+#include <optional>
 
 #include "bt_editor_base.h"
 
 class TreeProject {
  public:
+  struct SaveSnapshot {
+    QDomDocument document;
+    QStringList incomplete_trees;
+    const NodeModels& models;
+    bool validate_ports = true;
+  };
+
   static TreeProject open(const QString& path);
+  static void validateDocument(const SaveSnapshot& snapshot);
 
   QDomDocument combinedDocument() const;
   QString entryPath() const { return _entry; }
@@ -23,7 +32,9 @@ class TreeProject {
   bool hasChanges(const QDomDocument& editor_document) const;
   void renameTree(const QString& old_name, const QString& new_name);
   void moveTree(const QString& tree, const QString& path);
-  void save(const QDomDocument& editor_document, const QString& file = {});
+  // An active tree selects its owning file. Otherwise save the whole project.
+  QString save(const SaveSnapshot& snapshot,
+               const std::optional<QString>& active_tree = std::nullopt);
 
  private:
   struct Source {
@@ -36,6 +47,7 @@ class TreeProject {
                 const QDomDocument& edited_file = {});
   TreeProject withFile(const QString& path, const QDomDocument& file) const;
   void validateHierarchy() const;
+  void validateSave(const SaveSnapshot& snapshot, const QString& file) const;
   QString _entry;
   QStringList _paths;
   QMap<QString, Source> _sources;

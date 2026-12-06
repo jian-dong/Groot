@@ -58,6 +58,81 @@ void copyExtraAttributes(QDomElement source, QDomElement target,
     }
   }
 }
+struct FileWrite {
+  QString path;
+  std::optional<QByteArray> original;
+  QByteArray bytes;
+};
+
+bool matchesDisk(const QString& path,
+                 const std::optional<QByteArray>& expected) {
+  QFile file(path);
+  return expected
+             ? file.open(QIODevice::ReadOnly) && file.readAll() == *expected
+             : !file.exists();
+}
+
+// Stage the whole write set before replacing an original, then publish in
+// order.
+void commitWrites(const std::vector<FileWrite>& writes) {
+  std::vector<std::unique_ptr<QSaveFile>> staged;
+  staged.reserve(writes.size());
+  for (const auto& write : writes) {
+    if (!matchesDisk(write.path, write.original)) {
+      fail(QStringLiteral(
+               "%1 changed on disk. Reload the project before saving.")
+               .arg(write.path));
+    }
+    auto file = std::make_unique<QSaveFile>(write.path);
+    if (!file->open(QIODevice::WriteOnly) ||
+        file->write(write.bytes) != write.bytes.size()) {
+      fail(QStringLiteral("Could not write %1: %2")
+               .arg(write.path, file->errorString()));
+    }
+    staged.push_back(std::move(file));
+  }
+  for (size_t i = 0; i < writes.size(); ++i) {
+    const auto& write = writes[i];
+    const bool unchanged = matchesDisk(write.path, write.original);
+    if (unchanged && staged[i]->commit()) {
+      continue;
+    }
+    auto message =
+        QStringLiteral("Could not save %1. %2")
+            .arg(write.path, unchanged ? staged[i]->errorString()
+                                       : QStringLiteral("It changed on disk."));
+    QStringList unresolved;
+    // Roll back only versions still matching the bytes this save installed.
+    for (size_t j = i; j > 0; --j) {
+      const auto& written = writes[j - 1];
+      if (!matchesDisk(written.path, written.bytes)) {
+        unresolved.append(written.path);
+      } else if (!written.original) {
+        if (!QFile::remove(written.path)) {
+          unresolved.append(written.path);
+        }
+      } else {
+        QSaveFile restore(written.path);
+        if (!restore.open(QIODevice::WriteOnly) ||
+            restore.write(*written.original) != written.original->size() ||
+            !restore.commit()) {
+          unresolved.append(written.path);
+        }
+      }
+    }
+    if (!unresolved.isEmpty()) {
+      message +=
+          QStringLiteral("\nReload the project and check these files: %1")
+              .arg(unresolved.join(", "));
+    }
+    fail(message);
+  }
+}
+
+void rejectIncompleteTree(const QString& name) {
+  fail(QObject::tr("Tree '%1' has unconnected nodes or an incomplete branch.")
+           .arg(name));
+}
 }  // namespace
 
 TreeProject TreeProject::open(const QString& path) {
@@ -240,20 +315,7 @@ TreeProject TreeProject::saveIncludes(const QString& path,
        !tree.isNull(); tree = tree.nextSiblingElement("BehaviorTree")) {
     BuildTreeFromXML(tree, models);
   }
-  QSaveFile save(path);
-  const auto bytes = result._sources.value(path).bytes;
-  if (!save.open(QIODevice::WriteOnly) || save.write(bytes) != bytes.size()) {
-    fail(
-        QStringLiteral("Could not write %1: %2").arg(path, save.errorString()));
-  }
-  QFile disk(path);
-  if (!disk.open(QIODevice::ReadOnly) || disk.readAll() != source.bytes) {
-    fail(QStringLiteral("%1 changed on disk. Reload the project before saving.")
-             .arg(path));
-  }
-  if (!save.commit()) {
-    fail(QStringLiteral("Could not save %1: %2").arg(path, save.errorString()));
-  }
+  commitWrites({{path, source.bytes, result._sources.value(path).bytes}});
   return result;
 }
 
@@ -363,8 +425,48 @@ void TreeProject::moveTree(const QString& tree, const QString& path) {
   _tree_files.insert(tree, destination);
 }
 
-void TreeProject::save(const QDomDocument& editor_document,
-                       const QString& file) {
+void TreeProject::validateDocument(const SaveSnapshot& snapshot) {
+  const auto root = snapshot.document.documentElement();
+  if (root.firstChildElement("BehaviorTree").isNull()) {
+    fail(QObject::tr("Create a behavior tree before saving."));
+  }
+  if (!snapshot.incomplete_trees.isEmpty()) {
+    rejectIncompleteTree(snapshot.incomplete_trees.front());
+  }
+  VerifyXml4(snapshot.document, snapshot.models, false,
+             snapshot.validate_ports);
+}
+
+void TreeProject::validateSave(const SaveSnapshot& snapshot,
+                               const QString& file) const {
+  if (file.isEmpty()) {
+    validateDocument(snapshot);
+    return;
+  }
+  for (const auto& name : snapshot.incomplete_trees) {
+    if (_tree_files.value(name, _entry) == file) {
+      rejectIncompleteTree(name);
+    }
+  }
+  auto selected = snapshot.document.cloneNode(true).toDocument();
+  auto root = selected.documentElement();
+  for (auto tree = root.firstChildElement("BehaviorTree"); !tree.isNull();) {
+    const auto next = tree.nextSiblingElement("BehaviorTree");
+    if (_tree_files.value(treeName(tree), _entry) != file) {
+      root.removeChild(tree);
+    }
+    tree = next;
+  }
+  // Subtree references are checked against the actual candidate project below.
+  VerifyXml4(selected, snapshot.models, false, snapshot.validate_ports, false);
+}
+
+QString TreeProject::save(const SaveSnapshot& snapshot,
+                          const std::optional<QString>& active_tree) {
+  const auto file =
+      active_tree ? _tree_files.value(*active_tree, _entry) : QString();
+  validateSave(snapshot, file);
+  const auto& editor_document = snapshot.document;
   const auto editor_root = editor_document.documentElement();
   const auto editor_models = editor_root.firstChildElement("TreeNodesModel");
   const auto old_root = _baseline.documentElement();
@@ -488,43 +590,18 @@ void TreeProject::save(const QDomDocument& editor_document,
     }
   }
 
-  // Stage every changed file before replacing any of the originals.
-  struct Pending {
-    QString path;
-    QByteArray bytes;
-    std::optional<QByteArray> original;
-    std::unique_ptr<QSaveFile> file;
-  };
-  std::vector<Pending> pending;
-  auto matchesDisk = [](const QString& path,
-                        const std::optional<QByteArray>& expected) {
-    QFile file(path);
-    if (!expected) {
-      return !file.exists();
-    }
-    return file.open(QIODevice::ReadOnly) && file.readAll() == *expected;
-  };
-  auto stage = [&](const QString& path) {
-    const auto source = _sources.value(path);
+  std::vector<FileWrite> writes;
+  auto planFile = [&](const QString& path) {
+    const auto source = _sources.constFind(path);
     const auto edited = output.value(path).toByteArray(4);
-    if (_sources.contains(path) && edited == source.document.toByteArray(4)) {
+    if (source != _sources.cend() &&
+        edited == source->document.toByteArray(4)) {
       return;
     }
-    const auto original = _sources.contains(path)
-                              ? std::optional<QByteArray>{source.bytes}
+    const auto original = source != _sources.cend()
+                              ? std::optional<QByteArray>{source->bytes}
                               : std::nullopt;
-    if (!matchesDisk(path, original)) {
-      fail(QStringLiteral(
-               "%1 changed on disk. Reload the project before saving.")
-               .arg(path));
-    }
-    auto file = std::make_unique<QSaveFile>(path);
-    if (!file->open(QIODevice::WriteOnly) ||
-        file->write(edited) != edited.size()) {
-      fail(QStringLiteral("Could not write %1: %2")
-               .arg(path, file->errorString()));
-    }
-    pending.push_back({path, edited, original, std::move(file)});
+    writes.push_back({path, original, edited});
   };
   if (!file.isEmpty()) {
     try {
@@ -534,60 +611,18 @@ void TreeProject::save(const QDomDocument& editor_document,
                "%1\nUse Save Project for changes spanning multiple files.")
                .arg(QString::fromUtf8(exception.what())));
     }
-    stage(file);
+    planFile(file);
   } else {
     for (auto it = output.cbegin(); it != output.cend(); ++it) {
       if (it.key() != _entry) {
-        stage(it.key());
+        planFile(it.key());
       }
     }
-    stage(_entry);
+    planFile(_entry);
   }
+  commitWrites(writes);
 
-  std::vector<const Pending*> committed;
-  auto rollback = [&] {
-    QStringList unresolved;
-    for (auto it = committed.rbegin(); it != committed.rend(); ++it) {
-      const auto& write = **it;
-      if (!matchesDisk(write.path, write.bytes)) {
-        unresolved.append(write.path);
-        continue;
-      }
-      if (!write.original) {
-        if (!QFile::remove(write.path)) {
-          unresolved.append(write.path);
-        }
-        continue;
-      }
-      QSaveFile restore(write.path);
-      if (!restore.open(QIODevice::WriteOnly) ||
-          restore.write(*write.original) != write.original->size() ||
-          !restore.commit()) {
-        unresolved.append(write.path);
-      }
-    }
-    return unresolved;
-  };
-  for (auto& write : pending) {
-    const auto unchanged = matchesDisk(write.path, write.original);
-    if (!unchanged || !write.file->commit()) {
-      auto message =
-          QStringLiteral("Could not save %1. %2")
-              .arg(write.path, unchanged
-                                   ? write.file->errorString()
-                                   : QStringLiteral("It changed on disk."));
-      const auto unresolved = rollback();
-      if (!unresolved.isEmpty()) {
-        message +=
-            QStringLiteral("\nReload the project and check these files: %1")
-                .arg(unresolved.join(", "));
-      }
-      fail(message);
-    }
-    committed.push_back(&write);
-  }
-
-  for (const auto& write : pending) {
+  for (const auto& write : writes) {
     if (!_paths.contains(write.path)) {
       _paths.append(write.path);
     }
@@ -605,7 +640,7 @@ void TreeProject::save(const QDomDocument& editor_document,
   if (file.isEmpty()) {
     _move_origins.clear();
     captureBaseline(editor_document);
-    return;
+    return _entry;
   }
 
   auto baseline = _baseline.cloneNode(true).toDocument();
@@ -643,4 +678,5 @@ void TreeProject::save(const QDomDocument& editor_document,
     baseline_root.setAttribute("main_tree_to_execute", new_main);
   }
   captureBaseline(baseline);
+  return file;
 }

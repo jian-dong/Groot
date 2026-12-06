@@ -604,7 +604,7 @@ void MainWindow::on_actionSave_triggered() {
   }
   if (_project) {
     const auto name = ui->tabWidget->tabText(ui->tabWidget->currentIndex());
-    saveProjectFile(_project->treeFiles().value(name, _project->entryPath()));
+    saveProjectFile(name);
   } else {
     saveTreeAs(false);
   }

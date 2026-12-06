@@ -197,8 +197,9 @@ class MainWindow : public QMainWindow {
   void saveTreeAs(bool project);
   void editProjectIncludes(const QString& path);
   void chooseTreeFile(const QString& name);
-  bool saveProjectFile(const QString& file, QString* error = nullptr);
-  bool validateForSave(QString* error, const QString& file = {}) const;
+  bool saveProjectFile(const std::optional<QString>& active_tree,
+                       QString* error = nullptr);
+  TreeProject::SaveSnapshot saveSnapshot() const;
   QDomDocument buildEditorDocument() const;
 
   bool eventFilter(QObject* obj, QEvent* event) override;
