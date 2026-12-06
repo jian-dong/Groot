@@ -2,6 +2,7 @@
 #include "bt_editor/sidepanel_editor.h"
 #include <QAction>
 #include <QLineEdit>
+#include <QGraphicsSceneMouseEvent>
 
 class EditorTest : public GrootTestBase
 {
@@ -295,14 +296,19 @@ void EditorTest::undoRedo()
         auto prev_tree = getAbstractTree();
         size_t prev_node_count = prev_tree.nodesCount();
 
-        auto node = prev_tree.findFirstNode( "DoSequenceStar" );
-
-        QPoint pos = view->mapFromScene(node->pos);
-        testMouseEvent(view, QEvent::MouseButtonDblClick, pos , Qt::LeftButton);
-        sleepAndRefresh( 500 );
-
-        QTest::keyPress( view->viewport(), Qt::Key_Delete, Qt::NoModifier );
-        sleepAndRefresh( 500 );
+        auto node = prev_tree.findFirstNode("DoSequenceStar");
+        QVERIFY(node && node->graphic_node);
+        auto& item = node->graphic_node->nodeGraphicsObject();
+        container->scene()->clearSelection();
+        // Target the graph item after viewport hit testing. Its embedded
+        // widgets can otherwise receive the click at different zoom levels.
+        QGraphicsSceneMouseEvent double_click(QEvent::GraphicsSceneMouseDoubleClick);
+        double_click.setButton(Qt::LeftButton);
+        double_click.setButtons(Qt::LeftButton);
+        double_click.setScenePos(item.scenePos());
+        container->scene()->sendEvent(&item, &double_click);
+        QCOMPARE(container->scene()->selectedItems().size(), 4);
+        view->deleteSelectionAction()->trigger();
 
         auto smaller_tree = getAbstractTree();
         QCOMPARE( prev_node_count - 4 , smaller_tree.nodesCount() );

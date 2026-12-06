@@ -31,8 +31,6 @@ NodeGraphicsObject(FlowScene &scene,
   , _double_clicked(false)
   , _proxyWidget(nullptr)
 {
-  _scene.addItem(this);
-
   setFlag(QGraphicsItem::ItemDoesntPropagateOpacityToChildren, true);
   setFlag(QGraphicsItem::ItemIsMovable, true);
   setFlag(QGraphicsItem::ItemIsFocusable, true);
@@ -66,7 +64,10 @@ NodeGraphicsObject(FlowScene &scene,
 NodeGraphicsObject::
 ~NodeGraphicsObject()
 {
-  _scene.removeItem(this);
+  if (scene())
+  {
+    _scene.removeItem(this);
+  }
 }
 
 

@@ -193,8 +193,14 @@ void
 FlowScene::
 deleteConnection(Connection& connection)
 {
+  const auto entry = _connections.find(connection.id());
+  if (entry == _connections.end())
+  {
+    return;
+  }
+  auto owned = std::move(entry->second);
+  _connections.erase(entry);
   connection.removeFromNodes();
-  _connections.erase(connection.id());
   connectionDeleted(connection);
 }
 
@@ -212,6 +218,7 @@ createNode(std::unique_ptr<NodeDataModel> && dataModel)
   nodePtr->nodeGeometry().setPortLayout( layout() );
   auto id = node->id();
   _nodes[id] = std::move(node);
+  addItem(&nodePtr->nodeGraphicsObject());
 
   nodeCreated(*nodePtr);
   return *nodePtr;
@@ -245,6 +252,7 @@ restoreNode(QJsonObject const& nodeJson)
   nodePtr->nodeGeometry().setPortLayout( layout() );
   auto id = node->id();
   _nodes[ id ] = std::move(node);
+  addItem(&nodePtr->nodeGraphicsObject());
 
   nodeCreated(*nodePtr);
   return *nodePtr;
