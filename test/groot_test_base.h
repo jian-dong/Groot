@@ -1,12 +1,14 @@
 #ifndef GROOT_TEST_BASE_H
 #define GROOT_TEST_BASE_H
 
+#include <gtest/gtest.h>
+
 #include <QApplication>
 #include <QGraphicsView>
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QtTest>
+#include <memory>
 
 #include "bt_editor/mainwindow.h"
 #include "bt_editor/models/SubtreeNodeModel.hpp"
@@ -15,9 +17,7 @@
 #define TEST_LOCATION() \
   { __FILE__, __LINE__ }
 
-class GrootTestBase : public QObject {
-  Q_OBJECT
-
+class GrootTestBase : public ::testing::Test {
  public:
   struct TestLocation {
     const char* file;
@@ -39,11 +39,11 @@ class GrootTestBase : public QObject {
   AbsBehaviorTree getAbstractTree(const QString& name = QString());
 
   void testMessageBox(
-      int deplay_ms, TestLocation location,
+      int delay_ms, TestLocation location,
       std::function<void()> callable_action,
       QMessageBox::StandardButton button_to_press = QMessageBox::Default);
 
-  MainWindow* main_win;
+  std::unique_ptr<MainWindow> main_win;
 };
 
 #endif  // GROOT_TEST_BASE_H

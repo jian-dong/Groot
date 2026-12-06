@@ -15,11 +15,13 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTimer>
 #include <QToolButton>
 #include <QtEndian>
@@ -62,62 +64,43 @@ QByteArray testLog() {
 }  // namespace
 
 class ReplayTest : public GrootTestBase {
-  Q_OBJECT
-
- private slots:
-  void initTestCase();
-  void cleanupTestCase();
-  void basicLoad();
-  void loadFromFileDialog();
-  void playbackAndProfile();
-  void filteredExportAndTimelineWindow();
-  void actualFileLogger();
-  void actualSqliteLogger();
-  void incompleteTransitionPreservesLog();
-  void largeReplay();
+ protected:
+  void SetUp() override;
 };
 
-void ReplayTest::initTestCase() {
-  main_win = new MainWindow(GraphicMode::REPLAY, nullptr);
+void ReplayTest::SetUp() {
+  main_win = std::make_unique<MainWindow>(GraphicMode::REPLAY, nullptr);
   main_win->resize(1200, 800);
   main_win->show();
 }
 
-void ReplayTest::cleanupTestCase() {
-  QApplication::processEvents();
-  sleepAndRefresh(1000);
-  main_win->on_actionClear_triggered();
-  main_win->close();
-  delete main_win;
-}
-
-void ReplayTest::basicLoad() {
+TEST_F(ReplayTest, basicLoad) {
   auto sidepanel_replay =
       main_win->findChild<SidepanelReplay*>("SidepanelReplay");
-  QVERIFY2(sidepanel_replay, "Can't get pointer to SidepanelReplay");
+  ASSERT_TRUE(sidepanel_replay) << "Can't get pointer to SidepanelReplay";
 
   const auto log = testLog();
   QString error;
-  QVERIFY2(sidepanel_replay->loadLog(log, &error), qPrintable(error));
+  ASSERT_TRUE(sidepanel_replay->loadLog(log, &error)) << qPrintable(error);
 
-  QCOMPARE(sidepanel_replay->transitionsCount(), size_t(5));
+  ASSERT_EQ(sidepanel_replay->transitionsCount(), size_t(5));
 }
 
-void ReplayTest::loadFromFileDialog() {
+TEST_F(ReplayTest, loadFromFileDialog) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("async.btlog");
   QFile file(path);
-  QVERIFY(file.open(QIODevice::WriteOnly));
+  ASSERT_TRUE(file.open(QIODevice::WriteOnly));
   const auto bytes = testLog();
-  QCOMPARE(file.write(bytes), static_cast<qint64>(bytes.size()));
+  ASSERT_EQ(file.write(bytes), static_cast<qint64>(bytes.size()));
   file.close();
 
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   QSignalSpy opened(panel, &SidepanelReplay::logAboutToLoad);
   QTimer driver;
-  connect(&driver, &QTimer::timeout, &driver, [&] {
+  QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
     if (auto* dialog =
             qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
       auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit");
@@ -136,22 +119,22 @@ void ReplayTest::loadFromFileDialog() {
   });
   driver.start(25);
   panel->on_LoadLog();
-  QCOMPARE(opened.count(), 0);
-  QTRY_COMPARE(opened.count(), 1);
-  QCOMPARE(panel->transitionsCount(), size_t(5));
+  ASSERT_EQ(opened.count(), 0);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return opened.count() == 1; }));
+  ASSERT_EQ(panel->transitionsCount(), size_t(5));
 }
 
-void ReplayTest::playbackAndProfile() {
+TEST_F(ReplayTest, playbackAndProfile) {
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   QString error;
-  QVERIFY2(panel->loadLog(testLog(), &error), qPrintable(error));
-  QCOMPARE(panel->transitionsCount(), size_t(5));
+  ASSERT_TRUE(panel->loadLog(testLog(), &error)) << qPrintable(error);
+  ASSERT_EQ(panel->transitionsCount(), size_t(5));
 
   const auto log = Replay::read(testLog());
-  QCOMPARE(log.transitions[1].status, NodeStatus::SKIPPED);
-  QCOMPARE(log.transitions[2].previous, NodeStatus::RUNNING);
-  QCOMPARE(log.nodes[log.transitions[0].node].instanceName, QString("Alpha"));
+  ASSERT_EQ(log.transitions[1].status, NodeStatus::SKIPPED);
+  ASSERT_EQ(log.transitions[2].previous, NodeStatus::RUNNING);
+  ASSERT_EQ(log.nodes[log.transitions[0].node].instanceName, QString("Alpha"));
 
   auto* filter = panel->findChild<QLineEdit*>("lineEditFilter");
   auto* from = panel->findChild<QDoubleSpinBox*>("timeFrom");
@@ -161,27 +144,27 @@ void ReplayTest::playbackAndProfile() {
   auto* speed = panel->findChild<QComboBox*>("playSpeed");
   auto* play = panel->findChild<QPushButton*>("pushButtonPlay");
   auto* timeline = panel->findChild<QSlider*>("timeSlider");
-  QVERIFY(filter && from && through && table && profile && speed && play &&
-          timeline);
-  QCOMPARE(table->model()->rowCount(), 5);
-  QCOMPARE(table->model()->index(1, 3).data().toString(), QString("SKIPPED"));
+  ASSERT_TRUE(filter && from && through && table && profile && speed && play &&
+              timeline);
+  ASSERT_EQ(table->model()->rowCount(), 5);
+  ASSERT_EQ(table->model()->index(1, 3).data().toString(), QString("SKIPPED"));
 
   auto tree = getAbstractTree("Main");
   const auto* beta = tree.findFirstNode("Beta");
-  QVERIFY(beta && beta->graphic_node);
+  ASSERT_TRUE(beta && beta->graphic_node);
   auto* betaModel = beta->graphic_node->nodeDataModel();
   const auto idleColor = betaModel->nodeStyle().NormalBoundaryColor;
   timeline->setValue(3);
-  QVERIFY(betaModel->nodeStyle().NormalBoundaryColor != idleColor);
+  ASSERT_TRUE(betaModel->nodeStyle().NormalBoundaryColor != idleColor);
   timeline->setValue(0);
-  QCOMPARE(betaModel->nodeStyle().NormalBoundaryColor, idleColor);
+  ASSERT_EQ(betaModel->nodeStyle().NormalBoundaryColor, idleColor);
 
   filter->setText("alPHA");
-  QCOMPARE(table->model()->rowCount(), 3);
+  ASSERT_EQ(table->model()->rowCount(), 3);
   from->setValue(0.25);
   through->setValue(0.75);
-  QCOMPARE(table->model()->rowCount(), 1);
-  QCOMPARE(table->model()->index(0, 3).data().toString(), QString("SUCCESS"));
+  ASSERT_EQ(table->model()->rowCount(), 1);
+  ASSERT_EQ(table->model()->index(0, 3).data().toString(), QString("SUCCESS"));
 
   int rows = -1;
   double runningTime = -1;
@@ -198,30 +181,30 @@ void ReplayTest::playbackAndProfile() {
     }
   });
   QTest::mouseClick(profile, Qt::LeftButton);
-  QCOMPARE(rows, 1);
-  QCOMPARE(runningTime, 250.0);
-  QCOMPARE(successes, 1);
+  ASSERT_EQ(rows, 1);
+  ASSERT_EQ(runningTime, 250.0);
+  ASSERT_EQ(successes, 1);
 
   speed->setCurrentIndex(speed->findData(8.0));
   QTest::mouseClick(play, Qt::LeftButton);
-  QVERIFY(play->isChecked());
-  QTRY_VERIFY_WITH_TIMEOUT(!play->isChecked(), 800);
-  QCOMPARE(timeline->value(), 4);
+  ASSERT_TRUE(play->isChecked());
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !play->isChecked(); }, 800));
+  ASSERT_EQ(timeline->value(), 4);
   filter->clear();
 
   const auto stats = Replay::profile(log, 0, 1000000);
   const auto& alpha = stats[log.transitions[0].node];
-  QCOMPARE(alpha.runningUsec, qint64(500000));
-  QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::IDLE)], 1);
-  QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::RUNNING)], 1);
-  QCOMPARE(alpha.statusCounts[static_cast<size_t>(NodeStatus::SUCCESS)], 1);
+  ASSERT_EQ(alpha.runningUsec, qint64(500000));
+  ASSERT_EQ(alpha.statusCounts[static_cast<size_t>(NodeStatus::IDLE)], 1);
+  ASSERT_EQ(alpha.statusCounts[static_cast<size_t>(NodeStatus::RUNNING)], 1);
+  ASSERT_EQ(alpha.statusCounts[static_cast<size_t>(NodeStatus::SUCCESS)], 1);
 }
 
-void ReplayTest::filteredExportAndTimelineWindow() {
+TEST_F(ReplayTest, filteredExportAndTimelineWindow) {
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   QString error;
-  QVERIFY2(panel->loadLog(testLog(), &error), qPrintable(error));
+  ASSERT_TRUE(panel->loadLog(testLog(), &error)) << qPrintable(error);
   auto* include = panel->findChild<QLineEdit*>("lineEditFilter");
   auto* exclude = panel->findChild<QLineEdit*>("lineEditExclude");
   auto* from = panel->findChild<QDoubleSpinBox*>("timeFrom");
@@ -236,23 +219,23 @@ void ReplayTest::filteredExportAndTimelineWindow() {
   auto* speed = panel->findChild<QComboBox*>("playSpeed");
   auto* play = panel->findChild<QPushButton*>("pushButtonPlay");
   auto* exportButton = panel->findChild<QPushButton*>("exportButton");
-  QVERIFY(include && exclude && from && through && table && range && full &&
-          zoomIn && zoomOut && timeline && spin && speed && play &&
-          exportButton);
+  ASSERT_TRUE(include && exclude && from && through && table && range && full &&
+              zoomIn && zoomOut && timeline && spin && speed && play &&
+              exportButton);
 
   exclude->setText("bETA");
-  QCOMPARE(table->model()->rowCount(), 3);
+  ASSERT_EQ(table->model()->rowCount(), 3);
   include->setText("Always");
   from->setValue(0.25);
   through->setValue(0.75);
-  QCOMPARE(table->model()->rowCount(), 1);
-  QCOMPARE(table->model()->index(0, 1).data().toString(), QString("Alpha"));
+  ASSERT_EQ(table->model()->rowCount(), 1);
+  ASSERT_EQ(table->model()->index(0, 1).data().toString(), QString("Alpha"));
 
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("filtered.json");
   QTimer driver;
-  connect(&driver, &QTimer::timeout, &driver, [&] {
+  QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
     if (auto* dialog =
             qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
       if (auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit")) {
@@ -273,34 +256,34 @@ void ReplayTest::filteredExportAndTimelineWindow() {
   driver.stop();
 
   QFile file(path);
-  QVERIFY(file.open(QIODevice::ReadOnly));
+  ASSERT_TRUE(file.open(QIODevice::ReadOnly));
   const auto query = QJsonDocument::fromJson(file.readAll()).object();
-  QCOMPARE(query.value("schema").toString(),
-           QString("bt-workbench.transition-query/1"));
-  QCOMPARE(query.value("recording_epoch_usec").toInteger(), qint64(10000000));
-  QCOMPARE(query.value("transition_count").toInt(), 1);
+  ASSERT_EQ(query.value("schema").toString(),
+            QString("bt-workbench.transition-query/1"));
+  ASSERT_EQ(query.value("recording_epoch_usec").toInteger(), qint64(10000000));
+  ASSERT_EQ(query.value("transition_count").toInt(), 1);
   const auto transitions = query.value("transitions").toArray();
-  QCOMPARE(transitions.size(), 1);
+  ASSERT_EQ(transitions.size(), 1);
   const auto transition = transitions.at(0).toObject();
-  QCOMPARE(transition.value("node_name").toString(), QString("Alpha"));
-  QCOMPARE(transition.value("tree_instance").toString(), QString("Main"));
-  QCOMPARE(transition.value("uid").toInt(), 2);
-  QCOMPARE(transition.value("time_usec").toInteger(), qint64(500000));
-  QCOMPARE(transition.value("previous").toString(), QString("RUNNING"));
-  QCOMPARE(transition.value("status").toString(), QString("SUCCESS"));
+  ASSERT_EQ(transition.value("node_name").toString(), QString("Alpha"));
+  ASSERT_EQ(transition.value("tree_instance").toString(), QString("Main"));
+  ASSERT_EQ(transition.value("uid").toInt(), 2);
+  ASSERT_EQ(transition.value("time_usec").toInteger(), qint64(500000));
+  ASSERT_EQ(transition.value("previous").toString(), QString("RUNNING"));
+  ASSERT_EQ(transition.value("status").toString(), QString("SUCCESS"));
 
   auto log = Replay::read(testLog());
   log.annotations.emplace(2, QStringLiteral("Line 1\nLine 2"));
   QBuffer annotated;
-  QVERIFY(annotated.open(QIODevice::WriteOnly));
-  QVERIFY(Replay::writeQueryJson(annotated, log, {2}));
+  ASSERT_TRUE(annotated.open(QIODevice::WriteOnly));
+  ASSERT_TRUE(Replay::writeQueryJson(annotated, log, {2}));
   const auto annotatedRows = QJsonDocument::fromJson(annotated.data())
                                  .object()
                                  .value("transitions")
                                  .toArray();
-  QCOMPARE(annotatedRows.size(), 1);
-  QCOMPARE(annotatedRows.at(0).toObject().value("annotation").toString(),
-           QString("Line 1\nLine 2"));
+  ASSERT_EQ(annotatedRows.size(), 1);
+  ASSERT_EQ(annotatedRows.at(0).toObject().value("annotation").toString(),
+            QString("Line 1\nLine 2"));
 
   QTimer::singleShot(0, [&] {
     if (auto* dialog =
@@ -318,44 +301,44 @@ void ReplayTest::filteredExportAndTimelineWindow() {
     }
   });
   QTest::mouseClick(range, Qt::LeftButton);
-  QCOMPARE(timeline->minimum(), 1);
-  QCOMPARE(timeline->maximum(), 3);
-  QCOMPARE(timeline->value(), 1);
-  QCOMPARE(table->model()->rowCount(), 1);
-  QCOMPARE(from->value(), 0.25);
-  QCOMPARE(through->value(), 0.75);
+  ASSERT_EQ(timeline->minimum(), 1);
+  ASSERT_EQ(timeline->maximum(), 3);
+  ASSERT_EQ(timeline->value(), 1);
+  ASSERT_EQ(table->model()->rowCount(), 1);
+  ASSERT_EQ(from->value(), 0.25);
+  ASSERT_EQ(through->value(), 0.75);
 
   speed->setCurrentIndex(speed->findData(8.0));
   QTest::mouseClick(play, Qt::LeftButton);
-  QTRY_VERIFY_WITH_TIMEOUT(!play->isChecked(), 800);
-  QCOMPARE(timeline->value(), 3);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !play->isChecked(); }, 800));
+  ASSERT_EQ(timeline->value(), 3);
   QTest::mouseClick(play, Qt::LeftButton);
-  QCOMPARE(timeline->value(), 1);
-  QTRY_VERIFY_WITH_TIMEOUT(!play->isChecked(), 800);
-  QCOMPARE(timeline->value(), 3);
+  ASSERT_EQ(timeline->value(), 1);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !play->isChecked(); }, 800));
+  ASSERT_EQ(timeline->value(), 3);
 
   spin->setValue(4);
-  QCOMPARE(timeline->maximum(), 4);
-  QCOMPARE(timeline->value(), 4);
+  ASSERT_EQ(timeline->maximum(), 4);
+  ASSERT_EQ(timeline->value(), 4);
   QTest::mouseClick(full, Qt::LeftButton);
-  QCOMPARE(timeline->minimum(), 0);
-  QCOMPARE(timeline->maximum(), 4);
-  QCOMPARE(table->model()->rowCount(), 1);
+  ASSERT_EQ(timeline->minimum(), 0);
+  ASSERT_EQ(timeline->maximum(), 4);
+  ASSERT_EQ(table->model()->rowCount(), 1);
 
   spin->setValue(2);
   QTest::mouseClick(zoomIn, Qt::LeftButton);
-  QCOMPARE(timeline->minimum(), 2);
-  QCOMPARE(timeline->maximum(), 2);
+  ASSERT_EQ(timeline->minimum(), 2);
+  ASSERT_EQ(timeline->maximum(), 2);
   QTest::mouseClick(zoomOut, Qt::LeftButton);
-  QCOMPARE(timeline->minimum(), 0);
-  QCOMPARE(timeline->maximum(), 4);
+  ASSERT_EQ(timeline->minimum(), 0);
+  ASSERT_EQ(timeline->maximum(), 4);
   exclude->clear();
   include->clear();
 }
 
-void ReplayTest::actualFileLogger() {
+TEST_F(ReplayTest, actualFileLogger) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("execution.btlog");
   BT::BehaviorTreeFactory factory;
   auto tree = factory.createTreeFromText(R"(
@@ -373,16 +356,16 @@ void ReplayTest::actualFileLogger() {
   {
     BT::FileLogger2 logger(tree,
                            std::filesystem::u8path(path.toUtf8().constData()));
-    QCOMPARE(tree.tickExactlyOnce(), NodeStatus::SUCCESS);
+    ASSERT_EQ(tree.tickExactlyOnce(), NodeStatus::SUCCESS);
   }
 
   QFile file(path);
-  QVERIFY(file.open(QIODevice::ReadOnly));
+  ASSERT_TRUE(file.open(QIODevice::ReadOnly));
   const auto content = file.readAll();
   const auto log = Replay::read(content);
-  QCOMPARE(log.subtrees.size(), size_t(3));
-  QVERIFY(log.subtrees[1].name != log.subtrees[2].name);
-  QCOMPARE(log.nodes.size(), size_t(5));
+  ASSERT_EQ(log.subtrees.size(), size_t(3));
+  ASSERT_TRUE(log.subtrees[1].name != log.subtrees[2].name);
+  ASSERT_EQ(log.nodes.size(), size_t(5));
   bool hasFirstSuccess = false;
   bool hasSecondSuccess = false;
   for (const auto& event : log.transitions) {
@@ -393,20 +376,20 @@ void ReplayTest::actualFileLogger() {
       hasSecondSuccess |= node.subtree == 2;
     }
   }
-  QVERIFY(hasFirstSuccess);
-  QVERIFY(hasSecondSuccess);
+  ASSERT_TRUE(hasFirstSuccess);
+  ASSERT_TRUE(hasSecondSuccess);
 
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   QString error;
-  QVERIFY2(panel->openLogFile(path, &error), qPrintable(error));
-  QCOMPARE(panel->transitionsCount(), log.transitions.size());
+  ASSERT_TRUE(panel->openLogFile(path, &error)) << qPrintable(error);
+  ASSERT_EQ(panel->transitionsCount(), log.transitions.size());
   auto* tabs = main_win->findChild<QTabWidget*>("tabWidget");
-  QVERIFY(tabs);
-  QCOMPARE(tabs->count(), 3);
-  QCOMPARE(tabs->tabText(1), log.subtrees[1].name);
+  ASSERT_TRUE(tabs);
+  ASSERT_EQ(tabs->count(), 3);
+  ASSERT_EQ(tabs->tabText(1), log.subtrees[1].name);
   auto* table = panel->findChild<QTableView*>("tableView");
-  QVERIFY(table);
+  ASSERT_TRUE(table);
   for (int row = 0; row < table->model()->rowCount(); ++row) {
     const auto index = table->model()->index(row, 1);
     if (index.data(Qt::ToolTipRole)
@@ -416,12 +399,12 @@ void ReplayTest::actualFileLogger() {
       break;
     }
   }
-  QCOMPARE(tabs->tabText(tabs->currentIndex()), log.subtrees[2].name);
+  ASSERT_EQ(tabs->tabText(tabs->currentIndex()), log.subtrees[2].name);
 }
 
-void ReplayTest::actualSqliteLogger() {
+TEST_F(ReplayTest, actualSqliteLogger) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("execution.btdb");
   BT::BehaviorTreeFactory factory;
   for (bool append : {false, true}) {
@@ -438,31 +421,32 @@ void ReplayTest::actualSqliteLogger() {
         [append](BT::Duration, const BT::TreeNode&, NodeStatus, NodeStatus) {
           return append ? "Second recording" : "First recording";
         });
-    QCOMPARE(tree.tickExactlyOnce(), NodeStatus::SUCCESS);
+    ASSERT_EQ(tree.tickExactlyOnce(), NodeStatus::SUCCESS);
     const auto id = Replay::databaseSessions(path).front().id;
-    QTRY_VERIFY_WITH_TIMEOUT(
-        !Replay::readDatabase(path, id).transitions.empty(), 1000);
+    ASSERT_TRUE(QTest::qWaitFor(
+        [&] { return !Replay::readDatabase(path, id).transitions.empty(); },
+        1000));
   }
 
   const auto sessions = Replay::databaseSessions(path);
-  QCOMPARE(sessions.size(), size_t(2));
+  ASSERT_EQ(sessions.size(), size_t(2));
   const auto recent = Replay::readDatabase(path, sessions.front().id);
   const auto older = Replay::readDatabase(path, sessions.back().id);
-  QCOMPARE(recent.annotations.at(0), QString("Second recording"));
-  QCOMPARE(older.annotations.at(0), QString("First recording"));
-  QCOMPARE(recent.nodes.front().instanceName, QString("Complete"));
-  QCOMPARE(recent.transitions.front().timeUsec, qint64(0));
-  QCOMPARE(recent.transitions.front().status, NodeStatus::SUCCESS);
+  ASSERT_EQ(recent.annotations.at(0), QString("Second recording"));
+  ASSERT_EQ(older.annotations.at(0), QString("First recording"));
+  ASSERT_EQ(recent.nodes.front().instanceName, QString("Complete"));
+  ASSERT_EQ(recent.transitions.front().timeUsec, qint64(0));
+  ASSERT_EQ(recent.transitions.front().status, NodeStatus::SUCCESS);
 
   auto* panel = main_win->findChild<SidepanelReplay*>();
   auto* table = panel ? panel->findChild<QTableView*>("tableView") : nullptr;
-  QVERIFY(table);
+  ASSERT_TRUE(table);
   QSignalSpy opened(panel, &SidepanelReplay::logAboutToLoad);
   QTimer driver;
   QElapsedTimer dialogClock;
   bool cancel = false;
   dialogClock.start();
-  connect(&driver, &QTimer::timeout, &driver, [&] {
+  QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
     auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     if (!modal) {
       return;
@@ -485,43 +469,43 @@ void ReplayTest::actualSqliteLogger() {
   QString error;
   const auto success = panel->openLogFile(path, &error);
   driver.stop();
-  QVERIFY2(success, qPrintable(error));
-  QCOMPARE(opened.count(), 1);
-  QCOMPARE(panel->transitionsCount(), older.transitions.size());
-  QVERIFY(table->model()
-              ->index(0, 1)
-              .data(Qt::ToolTipRole)
-              .toString()
-              .contains("First recording"));
+  ASSERT_TRUE(success) << qPrintable(error);
+  ASSERT_EQ(opened.count(), 1);
+  ASSERT_EQ(panel->transitionsCount(), older.transitions.size());
+  ASSERT_TRUE(table->model()
+                  ->index(0, 1)
+                  .data(Qt::ToolTipRole)
+                  .toString()
+                  .contains("First recording"));
 
   cancel = true;
   dialogClock.restart();
   driver.start(25);
   const auto cancelled = !panel->openLogFile(path, &error);
   driver.stop();
-  QVERIFY(cancelled);
-  QVERIFY(error.isEmpty());
-  QCOMPARE(opened.count(), 1);
+  ASSERT_TRUE(cancelled);
+  ASSERT_TRUE(error.isEmpty());
+  ASSERT_EQ(opened.count(), 1);
 }
 
-void ReplayTest::incompleteTransitionPreservesLog() {
+TEST_F(ReplayTest, incompleteTransitionPreservesLog) {
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   QString error;
-  QVERIFY2(panel->loadLog(testLog(), &error), qPrintable(error));
-  QCOMPARE(panel->transitionsCount(), size_t(5));
-  QVERIFY(!panel->loadLog(QByteArray::fromHex("080000004254464c"), &error));
-  QVERIFY(error.contains("FileLogger2"));
+  ASSERT_TRUE(panel->loadLog(testLog(), &error)) << qPrintable(error);
+  ASSERT_EQ(panel->transitionsCount(), size_t(5));
+  ASSERT_TRUE(!panel->loadLog(QByteArray::fromHex("080000004254464c"), &error));
+  ASSERT_TRUE(error.contains("FileLogger2"));
   auto modern = testLog();
   modern.chop(1);
-  QVERIFY(!panel->loadLog(modern, &error));
-  QVERIFY(!error.isEmpty());
-  QCOMPARE(panel->transitionsCount(), size_t(5));
+  ASSERT_TRUE(!panel->loadLog(modern, &error));
+  ASSERT_TRUE(!error.isEmpty());
+  ASSERT_EQ(panel->transitionsCount(), size_t(5));
   panel->clear();
-  QCOMPARE(panel->transitionsCount(), size_t(0));
+  ASSERT_EQ(panel->transitionsCount(), size_t(0));
 }
 
-void ReplayTest::largeReplay() {
+TEST_F(ReplayTest, largeReplay) {
   constexpr int NodeCount = 1024;
   constexpr int RepeatCount = 256;
   constexpr int EventCount = NodeCount * RepeatCount;
@@ -543,35 +527,31 @@ void ReplayTest::largeReplay() {
   }
 
   auto* panel = main_win->findChild<SidepanelReplay*>();
-  QVERIFY(panel);
+  ASSERT_TRUE(panel);
   auto* filter = panel->findChild<QLineEdit*>("lineEditFilter");
   auto* table = panel->findChild<QTableView*>("tableView");
   auto* timeline = panel->findChild<QSlider*>("timeSlider");
-  QVERIFY(filter && table && timeline);
+  ASSERT_TRUE(filter && table && timeline);
   QElapsedTimer timer;
   timer.start();
   QString error;
-  QVERIFY2(panel->loadLog(content, &error), qPrintable(error));
-  QCOMPARE(panel->transitionsCount(), size_t(EventCount));
-  QCOMPARE(table->model()->rowCount(), EventCount);
+  ASSERT_TRUE(panel->loadLog(content, &error)) << qPrintable(error);
+  ASSERT_EQ(panel->transitionsCount(), size_t(EventCount));
+  ASSERT_EQ(table->model()->rowCount(), EventCount);
   const auto loadMs = timer.restart();
 
   timeline->setValue(EventCount - 1);
-  QCOMPARE(table->currentIndex().row(), EventCount - 1);
-  QCOMPARE(table->model()->index(EventCount - 1, 0).data().toString(),
-           QString("5242.860000"));
+  ASSERT_EQ(table->currentIndex().row(), EventCount - 1);
+  ASSERT_EQ(table->model()->index(EventCount - 1, 0).data().toString(),
+            QString("5242.860000"));
   timeline->setValue(EventCount / 3);
-  QCOMPARE(table->currentIndex().row(), EventCount / 3);
+  ASSERT_EQ(table->currentIndex().row(), EventCount / 3);
   const auto seekMs = timer.restart();
 
   filter->setText("node_1023");
-  QCOMPARE(table->model()->rowCount(), RepeatCount);
+  ASSERT_EQ(table->model()->rowCount(), RepeatCount);
   const auto filterMs = timer.elapsed();
   qInfo().nospace() << "Replay " << NodeCount << " nodes / " << EventCount
                     << " events: " << loadMs << " ms load, " << seekMs
                     << " ms two seeks, " << filterMs << " ms name filter";
 }
-
-QTEST_MAIN(ReplayTest)
-
-#include "replay_test.moc"

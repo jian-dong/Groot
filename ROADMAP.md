@@ -17,6 +17,7 @@
 - [x] Verify include editing, per-file saves, XML preferences, hierarchy and port diagnostics, themes, shortcuts and graph image export.
 - [x] Verify saved debugger hooks, quick breakpoint responses, structured Blackboard entries, and the independent replay timeline and JSON export.
 - [x] Verify runtime dummy results and restoration for threaded actions and running branches on the patched 4.11.1 executor.
+- [x] Run the Workbench suites directly with GoogleTest in CI, using a pinned test submodule.
 
 ## Distribution
 

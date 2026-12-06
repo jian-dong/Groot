@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(BehaviorTreeWorkbench VERSION 0.1.0 LANGUAGES CXX)
 
-include(CTest)
 include(GNUInstallDirs)
 include(FetchContent)
 
@@ -16,6 +15,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Xml Svg Concurrent)
 find_package(SQLite3 REQUIRED)
 
 option(GROOT_ENABLE_MONITOR "Build the ZeroMQ monitor" ON)
+option(BUILD_TESTING "Build the Workbench GoogleTest suite" ON)
 if(GROOT_ENABLE_MONITOR)
     find_package(cppzmq REQUIRED)
 endif()

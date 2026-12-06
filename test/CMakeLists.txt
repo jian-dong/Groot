@@ -1,17 +1,18 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
-foreach(test_name IN ITEMS editor_test replay_test btcpp4_test workspace_test)
-    add_executable(${test_name}
-        ${test_name}.cpp groot_test_base.cpp
-        ${GROOT_APP_RESOURCES} ../test_data/test_files.qrc)
-    target_link_libraries(${test_name} PRIVATE Qt6::Test behavior_tree_editor)
-    add_test(NAME ${test_name} COMMAND ${test_name})
-    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
-endforeach()
+set(googletest_source "${PROJECT_SOURCE_DIR}/depend/googletest")
+if(NOT EXISTS "${googletest_source}/CMakeLists.txt")
+    message(FATAL_ERROR "Initialize GoogleTest with git submodule update --init depend/googletest.")
+endif()
+set(BUILD_GMOCK OFF)
+set(INSTALL_GTEST OFF)
+add_subdirectory("${googletest_source}" googletest EXCLUDE_FROM_ALL)
 
+add_executable(workbench_tests
+    test_main.cpp groot_test_base.cpp
+    editor_test.cpp replay_test.cpp btcpp4_test.cpp workspace_test.cpp
+    ${GROOT_APP_RESOURCES} ../test_data/test_files.qrc)
+target_link_libraries(workbench_tests PRIVATE GTest::gtest Qt6::Test behavior_tree_editor)
 if(GROOT_ENABLE_MONITOR)
-    add_executable(monitor_test monitor_test.cpp ${GROOT_APP_RESOURCES})
-    target_link_libraries(monitor_test PRIVATE Qt6::Test behavior_tree_editor)
-    add_test(NAME monitor_test COMMAND monitor_test)
-    set_tests_properties(monitor_test PROPERTIES TIMEOUT 60)
+    target_sources(workbench_tests PRIVATE monitor_test.cpp)
 endif()

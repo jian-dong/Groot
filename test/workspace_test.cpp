@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
@@ -15,8 +17,8 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTimer>
-#include <QtTest>
 
 #include "bt_editor/mainwindow.h"
 #include "bt_editor/models/BehaviorTreeNodeModel.hpp"
@@ -39,21 +41,7 @@ QByteArray readFile(const QString& path) {
 }
 }  // namespace
 
-class WorkspaceTest : public QObject {
-  Q_OBJECT
-
- private slots:
-  void multiFileEditor();
-  void openProjectFromDialog();
-  void projectProtectsExternalChanges();
-  void themeAndShortcuts();
-  void xmlPreferences();
-  void hierarchyBanner();
-  void editIncludes();
-  void largeTree();
-};
-
-void WorkspaceTest::themeAndShortcuts() {
+TEST(WorkspaceTest, themeAndShortcuts) {
   QSettings settings;
   const auto previousPreset = settings.value("Appearance/preset");
   const auto previousColors = settings.value("Appearance/customColors");
@@ -61,7 +49,7 @@ void WorkspaceTest::themeAndShortcuts() {
   window.show();
   auto* theme = window.findChild<QAction*>("themePreferencesAction");
   auto* shortcuts = window.findChild<QAction*>("keyboardShortcutsAction");
-  QVERIFY(theme && shortcuts);
+  ASSERT_TRUE(theme && shortcuts);
   const auto original =
       window.currentTabInfo()->view()->backgroundBrush().color();
   auto selectPreset = [](const QString& name, bool accept) {
@@ -77,12 +65,12 @@ void WorkspaceTest::themeAndShortcuts() {
   };
   selectPreset("Darker", false);
   theme->trigger();
-  QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(),
-           original);
+  ASSERT_EQ(window.currentTabInfo()->view()->backgroundBrush().color(),
+            original);
   selectPreset("Light", true);
   theme->trigger();
-  QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(),
-           QColor("#e7edf4"));
+  ASSERT_EQ(window.currentTabInfo()->view()->backgroundBrush().color(),
+            QColor("#e7edf4"));
 
   QTimer::singleShot(0, &window, [] {
     if (auto* dialog =
@@ -95,12 +83,12 @@ void WorkspaceTest::themeAndShortcuts() {
     }
   });
   theme->trigger();
-  QCOMPARE(window.currentTabInfo()->view()->backgroundBrush().color(),
-           QColor("#172d4a"));
-  QCOMPARE(settings.value("Appearance/preset").toInt(), 4);
+  ASSERT_EQ(window.currentTabInfo()->view()->backgroundBrush().color(),
+            QColor("#172d4a"));
+  ASSERT_EQ(settings.value("Appearance/preset").toInt(), 4);
   MainWindow reopened(GraphicMode::EDITOR);
-  QCOMPARE(reopened.currentTabInfo()->view()->backgroundBrush().color(),
-           QColor("#172d4a"));
+  ASSERT_EQ(reopened.currentTabInfo()->view()->backgroundBrush().color(),
+            QColor("#172d4a"));
   if (previousPreset.isValid())
     settings.setValue("Appearance/preset", previousPreset);
   else
@@ -124,25 +112,25 @@ void WorkspaceTest::themeAndShortcuts() {
     }
   });
   shortcuts->trigger();
-  QVERIFY(shortcutsShown.contains("Find Nodes"));
-  QVERIFY(shortcutsShown.contains("Undo"));
-  QVERIFY(shortcutsShown.contains("Keyboard Shortcuts…"));
+  ASSERT_TRUE(shortcutsShown.contains("Find Nodes"));
+  ASSERT_TRUE(shortcutsShown.contains("Undo"));
+  ASSERT_TRUE(shortcutsShown.contains("Keyboard Shortcuts…"));
 }
 
-void WorkspaceTest::xmlPreferences() {
+TEST(WorkspaceTest, xmlPreferences) {
   MainWindow window(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(window.loadFromXML(R"(<root BTCPP_format="4">
+  ASSERT_TRUE(window.loadFromXML(R"(<root BTCPP_format="4">
         <BehaviorTree ID="Main"><SampleAction label=""/></BehaviorTree>
         <TreeNodesModel><Action ID="SampleAction">
             <input_port name="label" default="fallback"/>
         </Action></TreeNodesModel>
     </root>)",
-                              &error),
-           qPrintable(error));
-  QVERIFY(window.saveToXML().contains("<SampleAction label=\"\""));
+                                 &error))
+      << qPrintable(error);
+  ASSERT_TRUE(window.saveToXML().contains("<SampleAction label=\"\""));
   auto* preferences = window.findChild<QAction*>("xmlPreferencesAction");
-  QVERIFY(preferences);
+  ASSERT_TRUE(preferences);
   QTimer::singleShot(0, &window, [] {
     if (auto* dialog =
             qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
@@ -159,14 +147,14 @@ void WorkspaceTest::xmlPreferences() {
   const auto exported = window.saveToXML();
   QSettings().remove("Editor/explicitXmlTags");
   QSettings().remove("Editor/omitEmptyPorts");
-  QVERIFY(exported.contains("BTCPP_format=\"4\""));
-  QVERIFY(exported.contains("<Action ID=\"SampleAction\"/>"));
-  QVERIFY(!exported.contains("label=\"\""));
+  ASSERT_TRUE(exported.contains("BTCPP_format=\"4\""));
+  ASSERT_TRUE(exported.contains("<Action ID=\"SampleAction\"/>"));
+  ASSERT_TRUE(!exported.contains("label=\"\""));
 }
 
-void WorkspaceTest::hierarchyBanner() {
+TEST(WorkspaceTest, hierarchyBanner) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("Cyclic.btproj");
   writeFile(path, R"(<root BTCPP_format="4" main_tree_to_execute="Alpha">
         <BehaviorTree ID="Alpha"><SubTree ID="Beta"/></BehaviorTree>
@@ -174,25 +162,25 @@ void WorkspaceTest::hierarchyBanner() {
     </root>)");
   MainWindow window(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(window.loadTreeFile(path, &error), qPrintable(error));
+  ASSERT_TRUE(window.loadTreeFile(path, &error)) << qPrintable(error);
   window.show();
   auto* banner = window.findChild<QLabel*>("treeHierarchyWarning");
   auto* projectList = window.findChild<QTreeWidget*>("projectFiles");
-  QVERIFY(banner && projectList);
-  QTRY_VERIFY(banner->isVisible());
-  QVERIFY(banner->text().contains("Alpha"));
+  ASSERT_TRUE(banner && projectList);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return banner->isVisible(); }));
+  ASSERT_TRUE(banner->text().contains("Alpha"));
   const auto trees =
       projectList->findItems("Beta", Qt::MatchExactly | Qt::MatchRecursive);
-  QCOMPARE(trees.size(), 1);
-  QVERIFY(trees.front()->toolTip(0).contains("Alpha"));
-  QVERIFY(!window.saveTreeProject(&error));
-  QVERIFY(error.contains("Alpha"));
+  ASSERT_EQ(trees.size(), 1);
+  ASSERT_TRUE(trees.front()->toolTip(0).contains("Alpha"));
+  ASSERT_TRUE(!window.saveTreeProject(&error));
+  ASSERT_TRUE(error.contains("Alpha"));
 }
 
-void WorkspaceTest::multiFileEditor() {
+TEST(WorkspaceTest, multiFileEditor) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
-  QVERIFY(QDir(directory.path()).mkdir("library"));
+  ASSERT_TRUE(directory.isValid());
+  ASSERT_TRUE(QDir(directory.path()).mkdir("library"));
   const auto project = directory.filePath("mission.btproj");
   const auto mission = directory.filePath("Mission.xml");
   const auto step = directory.filePath("library/Step.xml");
@@ -214,23 +202,26 @@ void WorkspaceTest::multiFileEditor() {
 
   MainWindow window(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(window.loadTreeFile(project, &error), qPrintable(error));
+  ASSERT_TRUE(window.loadTreeFile(project, &error)) << qPrintable(error);
   window.resize(1150, 750);
   window.show();
   const auto* main_tab = window.getTabByName("Mission");
-  QVERIFY(main_tab);
+  ASSERT_TRUE(main_tab);
   auto* main_view = main_tab->view();
-  QVERIFY(main_tab->scene()->itemsBoundingRect().width() < 10000);
-  QTRY_VERIFY(main_view->viewport()->rect().contains(main_view->mapFromScene(
-      main_tab->scene()->itemsBoundingRect().center())));
-  QTRY_VERIFY(main_view->transform().m11() > 0.1);
+  ASSERT_TRUE(main_tab->scene()->itemsBoundingRect().width() < 10000);
+  ASSERT_TRUE(QTest::qWaitFor([&] {
+    return main_view->viewport()->rect().contains(main_view->mapFromScene(
+        main_tab->scene()->itemsBoundingRect().center()));
+  }));
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return main_view->transform().m11() > 0.1; }));
 
   const auto* step_tab = window.getTabByName("Step");
-  QVERIFY(step_tab);
+  ASSERT_TRUE(step_tab);
   auto* lookup = window.findChild<QDockWidget*>("nodeSearchDock");
   auto* preview = window.findChild<QDockWidget*>("xmlPreviewDock");
   auto* compare = window.findChild<QDockWidget*>("compareTreeDock");
-  QVERIFY(lookup && preview && compare);
+  ASSERT_TRUE(lookup && preview && compare);
   lookup->show();
   preview->show();
   compare->show();
@@ -238,23 +229,25 @@ void WorkspaceTest::multiFileEditor() {
   auto* matches = window.findChild<QListWidget*>("nodeSearchResults");
   auto* comparison = window.findChild<QGraphicsView*>("comparisonView");
   auto* xml = window.findChild<QPlainTextEdit*>("xmlPreview");
-  QVERIFY(query && matches && comparison && xml);
+  ASSERT_TRUE(query && matches && comparison && xml);
 
   query->setText("beforeedit");
-  QTRY_COMPARE(matches->count(), 1);
-  QCOMPARE(window.currentTabInfo(), window.getTabByName("Mission"));
-  QTRY_COMPARE(comparison->scene(), step_tab->scene());
+  ASSERT_TRUE(QTest::qWaitFor([&] { return matches->count() == 1; }));
+  ASSERT_EQ(window.currentTabInfo(), window.getTabByName("Mission"));
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return comparison->scene() == step_tab->scene(); }));
   QTest::keyClick(query, Qt::Key_Return);
-  QCOMPARE(window.currentTabInfo(), step_tab);
+  ASSERT_EQ(window.currentTabInfo(), step_tab);
   const auto selected = step_tab->scene()->selectedItems();
-  QCOMPARE(selected.size(), 1);
+  ASSERT_EQ(selected.size(), 1);
   auto* graphic = dynamic_cast<QtNodes::NodeGraphicsObject*>(selected.front());
-  QVERIFY(graphic);
+  ASSERT_TRUE(graphic);
   auto* model =
       dynamic_cast<BehaviorTreeDataModel*>(graphic->node().nodeDataModel());
-  QVERIFY(model);
+  ASSERT_TRUE(model);
   model->setInstanceName("AfterEdit");
-  QTRY_VERIFY(xml->toPlainText().contains("AfterEdit"));
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return xml->toPlainText().contains("AfterEdit"); }));
 
   for (const auto& [id, node] : main_tab->scene()->nodes()) {
     auto* main_model =
@@ -264,36 +257,36 @@ void WorkspaceTest::multiFileEditor() {
     }
   }
   auto* save_current = window.findChild<QAction*>("actionSave");
-  QCOMPARE(save_current->shortcut(), QKeySequence("Ctrl+S"));
-  QVERIFY(save_current->isEnabled());
+  ASSERT_EQ(save_current->shortcut(), QKeySequence("Ctrl+S"));
+  ASSERT_TRUE(save_current->isEnabled());
   save_current->trigger();
-  QCOMPARE(readFile(project), manifest);
-  QCOMPARE(readFile(mission), mission_xml);
-  QVERIFY(readFile(step).contains("AfterEdit"));
+  ASSERT_EQ(readFile(project), manifest);
+  ASSERT_EQ(readFile(mission), mission_xml);
+  ASSERT_TRUE(readFile(step).contains("AfterEdit"));
   for (const auto& format : {QByteArray("png"), QByteArray("jpg")}) {
     const auto image = directory.filePath(
         QStringLiteral("graph.%1").arg(QString::fromLatin1(format)));
-    QVERIFY(step_tab->saveRasterFile(image, format));
-    QVERIFY(!QImageReader(image).read().isNull());
+    ASSERT_TRUE(step_tab->saveRasterFile(image, format));
+    ASSERT_TRUE(!QImageReader(image).read().isNull());
   }
 
   window.on_actionReplay_mode_triggered();
-  QVERIFY(!window.getTabByName("Step"));
+  ASSERT_TRUE(!window.getTabByName("Step"));
   window.on_actionEditor_mode_triggered();
-  QVERIFY2(window.saveTreeProject(&error), qPrintable(error));
-  QCOMPARE(readFile(project), manifest);
-  QVERIFY(readFile(mission).contains("WaterPlants"));
-  QVERIFY(readFile(step).contains("AfterEdit"));
-  QVERIFY(readFile(step).contains("editable=\"true\""));
+  ASSERT_TRUE(window.saveTreeProject(&error)) << qPrintable(error);
+  ASSERT_EQ(readFile(project), manifest);
+  ASSERT_TRUE(readFile(mission).contains("WaterPlants"));
+  ASSERT_TRUE(readFile(step).contains("AfterEdit"));
+  ASSERT_TRUE(readFile(step).contains("editable=\"true\""));
   BT::BehaviorTreeFactory factory;
   factory.registerBehaviorTreeFromFile(project.toStdString());
   auto tree = factory.createTree("Mission");
-  QCOMPARE(tree.tickOnce(), BT::NodeStatus::SUCCESS);
+  ASSERT_EQ(tree.tickOnce(), BT::NodeStatus::SUCCESS);
 }
 
-void WorkspaceTest::editIncludes() {
+TEST(WorkspaceTest, editIncludes) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto project = directory.filePath("mission.btproj");
   const auto mission = directory.filePath("Mission.xml");
   const auto extra = directory.filePath("Extra.xml");
@@ -308,24 +301,23 @@ void WorkspaceTest::editIncludes() {
       R"(<root BTCPP_format="4"><BehaviorTree ID="Extra"><AlwaysFailure/></BehaviorTree></root>)");
   auto project_data = TreeProject::open(project);
   auto models = BuiltinNodeModels();
-  QVERIFY_EXCEPTION_THROWN(
-      project_data.saveIncludes(project, {"Mission.xml", "mission.btproj"},
-                                models),
-      std::runtime_error);
-  QCOMPARE(readFile(project), manifest);
+  ASSERT_THROW(project_data.saveIncludes(
+                   project, {"Mission.xml", "mission.btproj"}, models),
+               std::runtime_error);
+  ASSERT_EQ(readFile(project), manifest);
   project_data =
       project_data.saveIncludes(project, {"Mission.xml", "Extra.xml"}, models);
-  QCOMPARE(project_data.includes(project),
-           (QStringList{"Mission.xml", "Extra.xml"}));
-  QCOMPARE(project_data.treeFiles().value("Extra"), extra);
+  ASSERT_EQ(project_data.includes(project),
+            (QStringList{"Mission.xml", "Extra.xml"}));
+  ASSERT_EQ(project_data.treeFiles().value("Extra"), extra);
 
   MainWindow window(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(window.loadTreeFile(project, &error), qPrintable(error));
+  ASSERT_TRUE(window.loadTreeFile(project, &error)) << qPrintable(error);
   window.show();
-  QVERIFY(window.getTabByName("Extra"));
+  ASSERT_TRUE(window.getTabByName("Extra"));
   auto* edit = window.findChild<QPushButton*>("editProjectIncludes");
-  QVERIFY(edit && edit->isEnabled());
+  ASSERT_TRUE(edit && edit->isEnabled());
   bool removed = false;
   QTimer::singleShot(0, &window, [&] {
     if (auto* dialog =
@@ -342,15 +334,15 @@ void WorkspaceTest::editIncludes() {
     }
   });
   edit->click();
-  QVERIFY(removed);
-  QVERIFY(!window.getTabByName("Extra"));
-  QVERIFY(QFile::exists(extra));
-  QVERIFY(!readFile(project).contains("Extra.xml"));
+  ASSERT_TRUE(removed);
+  ASSERT_TRUE(!window.getTabByName("Extra"));
+  ASSERT_TRUE(QFile::exists(extra));
+  ASSERT_TRUE(!readFile(project).contains("Extra.xml"));
 }
 
-void WorkspaceTest::openProjectFromDialog() {
+TEST(WorkspaceTest, openProjectFromDialog) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("background.xml");
   writeFile(
       path,
@@ -358,7 +350,7 @@ void WorkspaceTest::openProjectFromDialog() {
 
   MainWindow window(GraphicMode::EDITOR);
   QTimer driver;
-  connect(&driver, &QTimer::timeout, &driver, [&] {
+  QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
     if (auto* dialog =
             qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
       if (auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit")) {
@@ -375,15 +367,16 @@ void WorkspaceTest::openProjectFromDialog() {
     }
   });
   driver.start(25);
-  QVERIFY(QMetaObject::invokeMethod(&window, "on_actionLoad_triggered"));
-  QVERIFY(!window.getTabByName("Background"));
-  QTRY_VERIFY(window.getTabByName("Background"));
-  QCOMPARE(window.windowFilePath(), path);
+  ASSERT_TRUE(QMetaObject::invokeMethod(&window, "on_actionLoad_triggered"));
+  ASSERT_TRUE(!window.getTabByName("Background"));
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return window.getTabByName("Background"); }));
+  ASSERT_EQ(window.windowFilePath(), path);
 }
 
-void WorkspaceTest::projectProtectsExternalChanges() {
+TEST(WorkspaceTest, projectProtectsExternalChanges) {
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("entry.btproj");
   const auto nested = directory.filePath("nested.xml");
   const auto moved = directory.filePath("Moved.xml");
@@ -395,29 +388,29 @@ void WorkspaceTest::projectProtectsExternalChanges() {
   auto unsupported = tree;
   unsupported.replace("BTCPP_format=\"4\"", "BTCPP_format=\"3\"");
   writeFile(nested, unsupported);
-  QVERIFY_EXCEPTION_THROWN(TreeProject::open(path), std::exception);
+  ASSERT_THROW(TreeProject::open(path), std::exception);
   writeFile(nested, tree);
   auto project = TreeProject::open(path);
   auto combined = project.combinedDocument();
   project.captureBaseline(combined);
   project.moveTree("Start", moved);
   writeFile(nested, tree + "\n<!-- external edit -->");
-  QVERIFY_EXCEPTION_THROWN(project.save(combined), std::exception);
-  QCOMPARE(readFile(path), manifest);
-  QVERIFY(!QFileInfo::exists(moved));
-  QVERIFY(readFile(nested).endsWith("<!-- external edit -->"));
+  ASSERT_THROW(project.save(combined), std::exception);
+  ASSERT_EQ(readFile(path), manifest);
+  ASSERT_TRUE(!QFileInfo::exists(moved));
+  ASSERT_TRUE(readFile(nested).endsWith("<!-- external edit -->"));
   writeFile(nested, tree);
   project.save(combined);
-  QCOMPARE(TreeProject::open(path).treeFiles().value("Start"), moved);
-  QVERIFY(readFile(path).contains("Moved.xml"));
-  QVERIFY(readFile(moved).contains("AlwaysSuccess"));
+  ASSERT_EQ(TreeProject::open(path).treeFiles().value("Start"), moved);
+  ASSERT_TRUE(readFile(path).contains("Moved.xml"));
+  ASSERT_TRUE(readFile(moved).contains("AlwaysSuccess"));
 
   writeFile(nested,
             R"(<root BTCPP_format="4"><include path="entry.btproj"/></root>)");
-  QVERIFY_EXCEPTION_THROWN(TreeProject::open(path), std::exception);
+  ASSERT_THROW(TreeProject::open(path), std::exception);
 }
 
-void WorkspaceTest::largeTree() {
+TEST(WorkspaceTest, largeTree) {
   constexpr int leaves = 1200;
   QString xml =
       "<root BTCPP_format=\"4\"><BehaviorTree ID=\"Large\"><Sequence>";
@@ -435,14 +428,11 @@ void WorkspaceTest::largeTree() {
   QElapsedTimer timer;
   timer.start();
   QString error;
-  QVERIFY2(window.loadFromXML(xml, &error), qPrintable(error));
+  ASSERT_TRUE(window.loadFromXML(xml, &error)) << qPrintable(error);
   const auto scene_nodes = window.currentTabInfo()->scene()->nodes().size();
-  QCOMPARE(scene_nodes, size_t(leaves + leaves / 40 + 2));
+  ASSERT_EQ(scene_nodes, size_t(leaves + leaves / 40 + 2));
   const auto saved = window.saveToXML();
-  QCOMPARE(saved.count("<AlwaysSuccess "), leaves);
+  ASSERT_EQ(saved.count("<AlwaysSuccess "), leaves);
   qInfo() << "Load and serialize" << scene_nodes << "scene nodes in"
           << timer.elapsed() << "ms";
 }
-
-QTEST_MAIN(WorkspaceTest)
-#include "workspace_test.moc"

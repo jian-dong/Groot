@@ -1,61 +1,28 @@
 #include <QAction>
 #include <QGraphicsSceneMouseEvent>
 #include <QLineEdit>
+#include <QTest>
 
 #include "bt_editor/sidepanel_editor.h"
 #include "groot_test_base.h"
 
 class EditorTest : public GrootTestBase {
-  Q_OBJECT
-
- public:
-  EditorTest() {}
-  ~EditorTest() {}
-
- private slots:
-  void initTestCase();
-  void cleanupTestCase();
-  void renameTabs();
-  void loadFile();
-  void loadFailed();
-  void savedFileSameAsOriginal();
-  void undoRedo();
-  void testSubtree();
-  void modifyCustomModel();
-  void multipleSubtrees();
-  void editText();
-  void loadModelLess();
-  void longNames();
-  void clearModels();
-  void undoWithSubtreeExpanded();
+ protected:
+  void SetUp() override;
 };
 
-void EditorTest::initTestCase() {
-  main_win = new MainWindow(GraphicMode::EDITOR, nullptr);
+void EditorTest::SetUp() {
+  main_win = std::make_unique<MainWindow>(GraphicMode::EDITOR, nullptr);
   main_win->resize(1200, 800);
   main_win->show();
 }
 
-void EditorTest::cleanupTestCase() {
-  QApplication::processEvents();
-  sleepAndRefresh(1000);
-  main_win->on_actionClear_triggered();
-  main_win->close();
-}
-
-void EditorTest::loadFile() {
+TEST_F(EditorTest, loadFile) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
 
   QString saved_xml = main_win->saveToXML();
-
-  QFile qFile("crossdoor_EditorTest_loadFile.xml");
-  if (qFile.open(QIODevice::WriteOnly)) {
-    QTextStream out(&qFile);
-    out << saved_xml;
-    qFile.close();
-  }
 
   sleepAndRefresh(500);
   //-------------------------------
@@ -74,10 +41,10 @@ void EditorTest::loadFile() {
     tree_A1.debugPrint();
     tree_B1.debugPrint();
   }
-  QVERIFY2(same_maintree, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(same_maintree) << "AbsBehaviorTree comparison fails";
 
-  QVERIFY2(file_xml.simplified() == saved_xml.simplified(),
-           "Loaded and saved XML are not the same");
+  ASSERT_TRUE(file_xml.simplified() == saved_xml.simplified())
+      << "Loaded and saved XML are not the same";
 
   bool same_doorclosed = tree_A2 == tree_B2;
   if (!same_doorclosed) {
@@ -85,19 +52,19 @@ void EditorTest::loadFile() {
     tree_B2.debugPrint();
   }
 
-  QVERIFY2(same_doorclosed, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(same_doorclosed) << "AbsBehaviorTree comparison fails";
 
   //-------------------------------
   // Next: expand the Subtree [DoorClosed]
   auto tree = getAbstractTree("MainTree");
 
   auto subtree_abs_node = tree.findFirstNode("DoorClosed");
-  QVERIFY2(subtree_abs_node, "Can't find node with ID [DoorClosed]");
+  ASSERT_TRUE(subtree_abs_node) << "Can't find node with ID [DoorClosed]";
 
   {
     auto data_model = subtree_abs_node->graphic_node->nodeDataModel();
     auto subtree_model = dynamic_cast<SubtreeNodeModel*>(data_model);
-    QVERIFY2(subtree_model, "Node [DoorClosed] is not SubtreeNodeModel");
+    ASSERT_TRUE(subtree_model) << "Node [DoorClosed] is not SubtreeNodeModel";
     QTest::mouseClick(subtree_model->expandButton(), Qt::LeftButton);
   }
   sleepAndRefresh(500);
@@ -105,39 +72,32 @@ void EditorTest::loadFile() {
   //---------------------------------
   // Expanded tree should save the same file
   QString saved_xml_expanded = main_win->saveToXML();
-  QVERIFY2(saved_xml_expanded.simplified() == saved_xml.simplified(),
-           "Loaded and saved XMl are not the same");
+  ASSERT_TRUE(saved_xml_expanded.simplified() == saved_xml.simplified())
+      << "Loaded and saved XMl are not the same";
 
   //-------------------------------
   // Next: collapse again Subtree [DoorClosed]
   tree = getAbstractTree("MainTree");
 
   subtree_abs_node = tree.findFirstNode("DoorClosed");
-  QVERIFY2(subtree_abs_node, "Can't find node with ID [DoorClosed]");
+  ASSERT_TRUE(subtree_abs_node) << "Can't find node with ID [DoorClosed]";
 
   {
     auto data_model = subtree_abs_node->graphic_node->nodeDataModel();
     auto subtree_model = dynamic_cast<SubtreeNodeModel*>(data_model);
-    QVERIFY2(subtree_model, "Node [DoorClosed] is not SubtreeNodeModel");
+    ASSERT_TRUE(subtree_model) << "Node [DoorClosed] is not SubtreeNodeModel";
     QTest::mouseClick(subtree_model->expandButton(), Qt::LeftButton);
   }
 
   sleepAndRefresh(500);
 }
 
-void EditorTest::savedFileSameAsOriginal() {
+TEST_F(EditorTest, savedFileSameAsOriginal) {
   QString file_xml = readFile(":/test_xml_key_reordering_issue.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
 
   QString saved_xml = main_win->saveToXML();
-
-  QFile qFile("crossdoor_EditorTest_savedFileSameAsOriginal.xml");
-  if (qFile.open(QIODevice::WriteOnly)) {
-    QTextStream out(&qFile);
-    out << saved_xml;
-    qFile.close();
-  }
 
   sleepAndRefresh(500);
   //-------------------------------
@@ -159,30 +119,30 @@ void EditorTest::savedFileSameAsOriginal() {
     tree_A1.debugPrint();
     tree_B1.debugPrint();
   }
-  QVERIFY2(same_maintree, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(same_maintree) << "AbsBehaviorTree comparison fails";
 
   bool same_runplanner = tree_A2 == tree_B2;
   if (!same_runplanner) {
     tree_A2.debugPrint();
     tree_B2.debugPrint();
   }
-  QVERIFY2(same_runplanner, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(same_runplanner) << "AbsBehaviorTree comparison fails";
 
   bool same_executepath = tree_A2 == tree_B2;
   if (!same_executepath) {
     tree_A3.debugPrint();
     tree_B3.debugPrint();
   }
-  QVERIFY2(same_executepath, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(same_executepath) << "AbsBehaviorTree comparison fails";
 
   //-------------------------------
   // Compare original and save file contents
 
-  QVERIFY2(file_xml.simplified() == saved_xml.simplified(),
-           "Loaded and saved XML are not the same");
+  ASSERT_TRUE(file_xml.simplified() == saved_xml.simplified())
+      << "Loaded and saved XML are not the same";
 }
 
-void EditorTest::loadFailed() {
+TEST_F(EditorTest, loadFailed) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -203,11 +163,11 @@ void EditorTest::loadFailed() {
 
   auto tree_B1 = getAbstractTree("MainTree");
   auto tree_B2 = getAbstractTree("DoorClosed");
-  QVERIFY2(tree_A1 == tree_B1, "AbsBehaviorTree comparison fails");
-  QVERIFY2(tree_A2 == tree_B2, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(tree_A1 == tree_B1) << "AbsBehaviorTree comparison fails";
+  ASSERT_TRUE(tree_A2 == tree_B2) << "AbsBehaviorTree comparison fails";
 }
 
-void EditorTest::undoRedo() {
+TEST_F(EditorTest, undoRedo) {
   QString file_xml = readFile(":/show_all.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -229,8 +189,8 @@ void EditorTest::undoRedo() {
     QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier,
                       pippo_screen_pos);
 
-    QVERIFY2(gui_node->nodeGraphicsObject().isSelected(),
-             "Pippo is not selected");
+    ASSERT_TRUE(gui_node->nodeGraphicsObject().isSelected())
+        << "Pippo is not selected";
 
     auto old_pos =
         view->mapFromScene(container->scene()->getNodePosition(*gui_node));
@@ -238,7 +198,7 @@ void EditorTest::undoRedo() {
     QPoint new_pos =
         view->mapFromScene(container->scene()->getNodePosition(*gui_node));
 
-    QCOMPARE(old_pos + pos_offset, new_pos);
+    ASSERT_EQ(old_pos + pos_offset, new_pos);
     sleepAndRefresh(500);
   }
   //---------- test undo ----------
@@ -247,7 +207,7 @@ void EditorTest::undoRedo() {
     main_win->onUndoInvoked();
     sleepAndRefresh(500);
 
-    QCOMPARE(abs_tree_A, getAbstractTree());
+    ASSERT_EQ(abs_tree_A, getAbstractTree());
     sleepAndRefresh(500);
   }
 
@@ -255,7 +215,7 @@ void EditorTest::undoRedo() {
     main_win->onUndoInvoked();
     sleepAndRefresh(500);
     auto empty_abs_tree = getAbstractTree();
-    QCOMPARE(empty_abs_tree.nodesCount(), size_t(1));
+    ASSERT_EQ(empty_abs_tree.nodesCount(), size_t(1));
 
     // nothing should happen
     main_win->onUndoInvoked();
@@ -266,11 +226,11 @@ void EditorTest::undoRedo() {
   {
     main_win->onRedoInvoked();
     sleepAndRefresh(500);
-    QCOMPARE(getAbstractTree(), abs_tree_A);
+    ASSERT_EQ(getAbstractTree(), abs_tree_A);
 
     main_win->onRedoInvoked();
     sleepAndRefresh(500);
-    QCOMPARE(getAbstractTree(), abs_tree_B);
+    ASSERT_EQ(getAbstractTree(), abs_tree_B);
 
     // nothing should happen
     main_win->onRedoInvoked();
@@ -286,7 +246,7 @@ void EditorTest::undoRedo() {
     size_t prev_node_count = prev_tree.nodesCount();
 
     auto node = prev_tree.findFirstNode("DoSequenceWithMemory");
-    QVERIFY(node && node->graphic_node);
+    ASSERT_TRUE(node && node->graphic_node);
     auto& item = node->graphic_node->nodeGraphicsObject();
     container->scene()->clearSelection();
     // Target the graph item after viewport hit testing. Its embedded
@@ -297,11 +257,11 @@ void EditorTest::undoRedo() {
     double_click.setButtons(Qt::LeftButton);
     double_click.setScenePos(item.scenePos());
     container->scene()->sendEvent(&item, &double_click);
-    QCOMPARE(container->scene()->selectedItems().size(), 4);
+    ASSERT_EQ(container->scene()->selectedItems().size(), 4);
     view->deleteSelectionAction()->trigger();
 
     auto smaller_tree = getAbstractTree();
-    QCOMPARE(prev_node_count - 4, smaller_tree.nodesCount());
+    ASSERT_EQ(prev_node_count - 4, smaller_tree.nodesCount());
 
     main_win->onUndoInvoked();
     sleepAndRefresh(500);
@@ -309,19 +269,19 @@ void EditorTest::undoRedo() {
     auto undo_tree = getAbstractTree();
     size_t undo_node_count =
         main_win->currentTabInfo()->scene()->nodes().size();
-    QCOMPARE(prev_node_count, undo_node_count);
+    ASSERT_EQ(prev_node_count, undo_node_count);
 
-    QCOMPARE(prev_tree, undo_tree);
+    ASSERT_EQ(prev_tree, undo_tree);
     main_win->onRedoInvoked();
     auto redo_tree = getAbstractTree();
     sleepAndRefresh(500);
 
-    QCOMPARE(smaller_tree, redo_tree);
+    ASSERT_EQ(smaller_tree, redo_tree);
   }
   sleepAndRefresh(500);
 }
 
-void EditorTest::renameTabs() {
+TEST_F(EditorTest, renameTabs) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -338,16 +298,16 @@ void EditorTest::renameTabs() {
   main_win->onTabRenameRequested(0, "MainTree2");
   main_win->onTabRenameRequested(1, "DoorClosed2");
 
-  QVERIFY(main_win->getTabByName("MainTree") == nullptr);
-  QVERIFY(main_win->getTabByName("DoorClosed") == nullptr);
+  ASSERT_TRUE(main_win->getTabByName("MainTree") == nullptr);
+  ASSERT_TRUE(main_win->getTabByName("DoorClosed") == nullptr);
 
-  QVERIFY(main_win->getTabByName("MainTree2") != nullptr);
-  QVERIFY(main_win->getTabByName("DoorClosed2") != nullptr);
+  ASSERT_TRUE(main_win->getTabByName("MainTree2") != nullptr);
+  ASSERT_TRUE(main_win->getTabByName("DoorClosed2") != nullptr);
 
   sleepAndRefresh(500);
 }
 
-void EditorTest::testSubtree() {
+TEST_F(EditorTest, testSubtree) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -363,19 +323,20 @@ void EditorTest::testSubtree() {
 
   QAbstractButton* button_lock =
       main_win->findChild<QAbstractButton*>("buttonLock");
-  QVERIFY2(button_lock != nullptr, "Can't find the object [buttonLock]");
+  ASSERT_TRUE(button_lock != nullptr) << "Can't find the object [buttonLock]";
 
   button_lock->setChecked(false);
 
   QTreeWidget* treeWidget =
       main_win->findChild<QTreeWidget*>("paletteTreeWidget");
-  QVERIFY2(treeWidget != nullptr, "Can't find the object [paletteTreeWidget]");
+  ASSERT_TRUE(treeWidget != nullptr)
+      << "Can't find the object [paletteTreeWidget]";
 
   auto subtree_items = treeWidget->findItems(
       "DoorClosed", Qt::MatchExactly | Qt::MatchRecursive);
   sleepAndRefresh(500);
 
-  QCOMPARE(subtree_items.size(), 1);
+  ASSERT_EQ(subtree_items.size(), 1);
   sleepAndRefresh(500);
 
   auto sidepanel_editor =
@@ -386,9 +347,9 @@ void EditorTest::testSubtree() {
   auto tree_after_remove = getAbstractTree("MainTree");
   auto fallback_node = tree_after_remove.findFirstNode("root_Fallback");
 
-  QCOMPARE(fallback_node->children_index.size(), size_t(3));
-  QVERIFY2(main_win->getTabByName("DoorClosed") == nullptr,
-           "Tab DoorClosed not deleted");
+  ASSERT_EQ(fallback_node->children_index.size(), size_t(3));
+  ASSERT_TRUE(main_win->getTabByName("DoorClosed") == nullptr)
+      << "Tab DoorClosed not deleted";
   sleepAndRefresh(500);
 
   //---------------------------------------
@@ -413,18 +374,18 @@ void EditorTest::testSubtree() {
     main_tree.debugPrint();
     new_main_tree.debugPrint();
   }
-  QVERIFY2(is_same, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(is_same) << "AbsBehaviorTree comparison fails";
 
   is_same = closed_tree == new_closed_tree;
   if (!is_same) {
     closed_tree.debugPrint();
     new_closed_tree.debugPrint();
   }
-  QVERIFY2(is_same, "AbsBehaviorTree comparison fails");
+  ASSERT_TRUE(is_same) << "AbsBehaviorTree comparison fails";
   sleepAndRefresh(500);
 }
 
-void EditorTest::modifyCustomModel() {
+TEST_F(EditorTest, modifyCustomModel) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -445,23 +406,23 @@ void EditorTest::modifyCustomModel() {
 
   auto pass_window_items = treeWidget->findItems(
       "PassThroughWindow", Qt::MatchExactly | Qt::MatchRecursive);
-  QCOMPARE(pass_window_items.empty(), true);
+  ASSERT_EQ(pass_window_items.empty(), true);
 
   auto jump_window_items = treeWidget->findItems(
       jump_model.registration_ID, Qt::MatchExactly | Qt::MatchRecursive);
-  QCOMPARE(jump_window_items.size(), 1);
+  ASSERT_EQ(jump_window_items.size(), 1);
 
   auto abs_tree = getAbstractTree();
 
   auto jump_abs_node = abs_tree.findFirstNode(jump_model.registration_ID);
-  QVERIFY(jump_abs_node != nullptr);
+  ASSERT_TRUE(jump_abs_node != nullptr);
   sleepAndRefresh(500);
-  QCOMPARE(jump_abs_node->model, jump_model);
+  ASSERT_EQ(jump_abs_node->model, jump_model);
 
   sleepAndRefresh(500);
 }
 
-void EditorTest::multipleSubtrees() {
+TEST_F(EditorTest, multipleSubtrees) {
   QString file_xml = readFile(":/test_subtrees_issue_8.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -469,8 +430,8 @@ void EditorTest::multipleSubtrees() {
   auto abs_tree = getAbstractTree("MainTree");
 
   auto sequence_node = abs_tree.findFirstNode("main_sequence");
-  QVERIFY(sequence_node != nullptr);
-  QCOMPARE(sequence_node->children_index.size(), size_t(2));
+  ASSERT_TRUE(sequence_node != nullptr);
+  ASSERT_EQ(sequence_node->children_index.size(), size_t(2));
 
   int index_1 = sequence_node->children_index[0];
   int index_2 = sequence_node->children_index[1];
@@ -478,16 +439,18 @@ void EditorTest::multipleSubtrees() {
   auto first_child = abs_tree.node(index_1);
   auto second_child = abs_tree.node(index_2);
 
-  QCOMPARE(first_child->instance_name, tr("MoveToPredefinedPoint"));
-  QCOMPARE(second_child->instance_name, tr("SubtreeOne"));
+  ASSERT_EQ(first_child->instance_name,
+            QStringLiteral("MoveToPredefinedPoint"));
+  ASSERT_EQ(second_child->instance_name, QStringLiteral("SubtreeOne"));
 
   sleepAndRefresh(500);
 }
 
-void EditorTest::editText() {
+TEST_F(EditorTest, editText) {
   QString file_xml = readFile("://show_all.xml");
   main_win->on_actionClear_triggered();
-  main_win->loadFromXML(file_xml);
+  ASSERT_TRUE(main_win->loadFromXML(file_xml));
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(main_win.get()));
 
   auto abs_tree = getAbstractTree();
 
@@ -498,7 +461,7 @@ void EditorTest::editText() {
                      ->embeddedWidget()
                      ->findChildren<QLineEdit*>();
     for (const auto& line : lines) {
-      if (line->isReadOnly() == false && line->isHidden() == false) {
+      if (line->isEnabled() && !line->isReadOnly() && !line->isHidden()) {
         line_editable.push_back(line);
       }
     }
@@ -507,57 +470,60 @@ void EditorTest::editText() {
   auto container = main_win->currentTabInfo();
   auto view = container->view();
 
+  ASSERT_FALSE(line_editable.empty());
   for (const auto& line : line_editable) {
     QTest::mouseDClick(line, Qt::LeftButton);
-    line->selectAll();
+    line->setFocus(Qt::MouseFocusReason);
     sleepAndRefresh(50);
 
+    line->selectAll();
     QTest::keyClick(line, Qt::Key_Delete, Qt::NoModifier);
     sleepAndRefresh(50);
-    QCOMPARE(line->text(), QString());
+    ASSERT_EQ(line->text(), QString());
 
     QTest::mouseClick(line, Qt::LeftButton);
+    line->setFocus(Qt::MouseFocusReason);
     sleepAndRefresh(50);
     QTest::keyClicks(view->viewport(), "was_here");
-    QCOMPARE(line->text(), tr("was_here"));
+    ASSERT_EQ(line->text(), QStringLiteral("was_here"));
   }
 
   sleepAndRefresh(500);
 }
 
-void EditorTest::loadModelLess() {
+TEST_F(EditorTest, loadModelLess) {
   QString file_xml = readFile("://simple_without_model.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
 
   auto models = main_win->registeredModels();
 
-  QVERIFY(models.find("moverobot") != models.end());
+  ASSERT_TRUE(models.find("moverobot") != models.end());
 
   const auto& moverobot_model = models.at("moverobot");
 
-  //    QCOMPARE( moverobot_model.params.size(),  size_t(1) );
-  //    QCOMPARE( moverobot_model.params.front().label, tr("location") );
-  //    QCOMPARE( moverobot_model.params.front().value, tr("1") );
+  //    ASSERT_EQ( moverobot_model.params.size(),  size_t(1) );
+  //    ASSERT_EQ( moverobot_model.params.front().label, tr("location") );
+  //    ASSERT_EQ( moverobot_model.params.front().value, tr("1") );
 }
 
-void EditorTest::longNames() {
+TEST_F(EditorTest, longNames) {
   QString file_xml = readFile(":/issue_24.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
 
   auto abs_tree = getAbstractTree();
-  QCOMPARE(abs_tree.nodesCount(), size_t(4));
+  ASSERT_EQ(abs_tree.nodesCount(), size_t(4));
   auto sequence = abs_tree.node(1);
-  QCOMPARE(sequence->model.registration_ID, QString("Sequence"));
+  ASSERT_EQ(sequence->model.registration_ID, QString("Sequence"));
 
   // second child on the right side.
   int short_index = sequence->children_index[1];
   auto short_node = abs_tree.node(short_index);
-  QCOMPARE(short_node->model.registration_ID, QString("short"));
+  ASSERT_EQ(short_node->model.registration_ID, QString("short"));
 }
 
-void EditorTest::clearModels() {
+TEST_F(EditorTest, clearModels) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -572,7 +538,7 @@ void EditorTest::clearModels() {
   auto abs_tree = getAbstractTree();
   auto node = abs_tree.findFirstNode("DoSequenceWithMemory");
 
-  QTimer::singleShot(300, [&]() {
+  QTimer::singleShot(300, main_win.get(), [] {
     // No message box expected
     QWidget* modal_widget = QApplication::activeModalWidget();
 
@@ -580,14 +546,14 @@ void EditorTest::clearModels() {
       QKeyEvent* event =
           new QKeyEvent(QEvent::KeyPress, Qt::Key_Enter, Qt::NoModifier);
       QCoreApplication::postEvent(modal_widget, event);
-      QFAIL("no QMessageBox");
+      ADD_FAILURE() << "Unexpected QMessageBox";
     }
   });
 
   container->createSubtree(*node->graphic_node, "DoorClosed");
 }
 
-void EditorTest::undoWithSubtreeExpanded() {
+TEST_F(EditorTest, undoWithSubtreeExpanded) {
   QString file_xml = readFile(":/crossdoor_with_subtree.xml");
   main_win->on_actionClear_triggered();
   main_win->loadFromXML(file_xml);
@@ -610,16 +576,12 @@ void EditorTest::undoWithSubtreeExpanded() {
 
   abs_tree = getAbstractTree("MainTree");
   int node_count_B = scene->nodes().size();
-  QCOMPARE(node_count_A - 1, node_count_B);
+  ASSERT_EQ(node_count_A - 1, node_count_B);
 
   main_win->onUndoInvoked();
   scene = main_win->getTabByName("MainTree")->scene();
   int node_count_C = scene->nodes().size();
-  QCOMPARE(node_count_A, node_count_C);
+  ASSERT_EQ(node_count_A, node_count_C);
 
   sleepAndRefresh(500);
 }
-
-QTEST_MAIN(EditorTest)
-
-#include "editor_test.moc"

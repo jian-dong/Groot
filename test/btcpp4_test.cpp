@@ -1,14 +1,18 @@
 #include <behaviortree_cpp/loggers/bt_file_logger_v2.h>
+#include <gtest/gtest.h>
 
+#include <QApplication>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QLabel>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
-#include <QtTest>
+#include <QTimer>
 
 #include "bt_editor/XML_utilities.hpp"
 #include "bt_editor/custom_node_dialog.h"
@@ -50,52 +54,41 @@ BehaviorTreeDataModel* nodeModel(MainWindow& editor, const QString& tree,
 
 }  // namespace
 
-class BtCpp4Test : public QObject {
-  Q_OBJECT
-
- private slots:
-  void editorRoundTrip();
-  void subtreeHierarchy();
-  void scriptConditions();
-  void portDiagnostics();
-  void runtimeLog();
-};
-
-void BtCpp4Test::editorRoundTrip() {
+TEST(BtCpp4Test, editorRoundTrip) {
   MainWindow editor(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(editor.loadFromXML(QString::fromUtf8(TreeXml), &error),
-           qPrintable(error));
+  ASSERT_TRUE(editor.loadFromXML(QString::fromUtf8(TreeXml), &error))
+      << qPrintable(error);
   const auto exported = editor.saveToXML();
-  QVERIFY(exported.contains("BTCPP_format=\"4\""));
-  QVERIFY(exported.contains("_autoremap=\"true\""));
-  QVERIFY(exported.contains("count=\"{value}\""));
-  QVERIFY(exported.contains("scratch=\"1\""));
-  QVERIFY(!exported.contains("name=\"scratch\""));
-  QVERIFY(exported.indexOf("name=\"First\"") <
-          exported.indexOf("name=\"Second\""));
+  ASSERT_TRUE(exported.contains("BTCPP_format=\"4\""));
+  ASSERT_TRUE(exported.contains("_autoremap=\"true\""));
+  ASSERT_TRUE(exported.contains("count=\"{value}\""));
+  ASSERT_TRUE(exported.contains("scratch=\"1\""));
+  ASSERT_TRUE(!exported.contains("name=\"scratch\""));
+  ASSERT_TRUE(exported.indexOf("name=\"First\"") <
+              exported.indexOf("name=\"Second\""));
 
   BT::BehaviorTreeFactory factory;
   auto tree = factory.createTreeFromText(exported.toStdString());
-  QVERIFY(tree.tickOnce() == NodeStatus::SUCCESS);
-  QCOMPARE(tree.rootBlackboard()->get<int>("value"), 3);
-  QVERIFY(!editor.loadFromXML(
+  ASSERT_TRUE(tree.tickOnce() == NodeStatus::SUCCESS);
+  ASSERT_EQ(tree.rootBlackboard()->get<int>("value"), 3);
+  ASSERT_TRUE(!editor.loadFromXML(
       "<root BTCPP_format=\"3\"><BehaviorTree ID=\"Old\"><AlwaysSuccess/>"
       "</BehaviorTree></root>",
       &error));
-  QVERIFY(error.contains("BTCPP_format=\"4\""));
-  QVERIFY(!editor.loadFromXML(
+  ASSERT_TRUE(error.contains("BTCPP_format=\"4\""));
+  ASSERT_TRUE(!editor.loadFromXML(
       "<root><BehaviorTree ID=\"Old\"><AlwaysSuccess/></BehaviorTree></root>",
       &error));
-  QVERIFY(error.contains("BTCPP_format=\"4\""));
-  QCOMPARE(editor.registeredModels().count("SequenceStar"), size_t(0));
-  QVERIFY(!editor.loadFromXML(
+  ASSERT_TRUE(error.contains("BTCPP_format=\"4\""));
+  ASSERT_EQ(editor.registeredModels().count("SequenceStar"), size_t(0));
+  ASSERT_TRUE(!editor.loadFromXML(
       "<root BTCPP_format=\"4\"><BehaviorTree ID=\"Bad\"/></root>", &error));
-  QVERIFY(!error.isEmpty());
-  QCOMPARE(editor.saveToXML(), exported);
+  ASSERT_TRUE(!error.isEmpty());
+  ASSERT_EQ(editor.saveToXML(), exported);
 }
 
-void BtCpp4Test::subtreeHierarchy() {
+TEST(BtCpp4Test, subtreeHierarchy) {
   const auto xml = QStringLiteral(R"(
 <root BTCPP_format="4" main_tree_to_execute="A">
   <BehaviorTree ID="A"><Sequence><SubTree ID="B"/><SubTree ID="C"/></Sequence></BehaviorTree>
@@ -106,29 +99,28 @@ void BtCpp4Test::subtreeHierarchy() {
   <BehaviorTree ID="Independent"><AlwaysSuccess/></BehaviorTree>
 </root>)");
   QDomDocument doc;
-  QVERIFY(doc.setContent(xml));
+  ASSERT_TRUE(doc.setContent(xml));
   const auto issues = AnalyzeSubtreeReferences(doc);
-  QCOMPARE(issues.keys(), QStringList({"A", "B", "C", "Incomplete", "Self"}));
-  QVERIFY(issues.value("A").front().contains("A, B, C"));
-  QCOMPARE(issues.value("B"), issues.value("A"));
-  QCOMPARE(issues.value("C"), issues.value("A"));
-  QVERIFY(issues.value("Self").front().contains("itself"));
-  QVERIFY(
+  ASSERT_EQ(issues.keys(), QStringList({"A", "B", "C", "Incomplete", "Self"}));
+  ASSERT_TRUE(issues.value("A").front().contains("A, B, C"));
+  ASSERT_EQ(issues.value("B"), issues.value("A"));
+  ASSERT_EQ(issues.value("C"), issues.value("A"));
+  ASSERT_TRUE(issues.value("Self").front().contains("itself"));
+  ASSERT_TRUE(
       issues.value("Incomplete").front().contains("missing SubTree 'Absent'"));
 
   MainWindow editor(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(editor.loadFromXML(xml, &error), qPrintable(error));
-  QVERIFY(editor.getTabByName("Self"));
-  QVERIFY(nodeModel(editor, "Incomplete", "Absent"));
-  QVERIFY_EXCEPTION_THROWN(VerifyXml4(doc, editor.registeredModels()),
-                           std::runtime_error);
+  ASSERT_TRUE(editor.loadFromXML(xml, &error)) << qPrintable(error);
+  ASSERT_TRUE(editor.getTabByName("Self"));
+  ASSERT_TRUE(nodeModel(editor, "Incomplete", "Absent"));
+  ASSERT_THROW(VerifyXml4(doc, editor.registeredModels()), std::runtime_error);
   QDomDocument exported;
-  QVERIFY(exported.setContent(editor.saveToXML()));
-  QCOMPARE(AnalyzeSubtreeReferences(exported), issues);
+  ASSERT_TRUE(exported.setContent(editor.saveToXML()));
+  ASSERT_EQ(AnalyzeSubtreeReferences(exported), issues);
 }
 
-void BtCpp4Test::scriptConditions() {
+TEST(BtCpp4Test, scriptConditions) {
   const QString xml = QStringLiteral(R"(
 <root BTCPP_format="4">
   <BehaviorTree ID="Mission">
@@ -145,18 +137,18 @@ void BtCpp4Test::scriptConditions() {
 </root>)");
   MainWindow editor(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(editor.loadFromXML(xml, &error), qPrintable(error));
+  ASSERT_TRUE(editor.loadFromXML(xml, &error)) << qPrintable(error);
   const auto original = editor.saveToXML();
   BT::BehaviorTreeFactory factory;
   auto tree = factory.createTreeFromText(original.toStdString());
-  QCOMPARE(tree.tickOnce(), NodeStatus::SUCCESS);
-  QCOMPARE(tree.rootBlackboard()->get<int>("counter"), 3);
+  ASSERT_EQ(tree.tickOnce(), NodeStatus::SUCCESS);
+  ASSERT_EQ(tree.rootBlackboard()->get<int>("counter"), 3);
 
   auto* work = nodeModel(editor, "Mission", "Work");
-  QVERIFY(work);
+  ASSERT_TRUE(work);
   QMenu menu(&editor);
   work->addAttributeActions(&menu);
-  QCOMPARE(menu.actions().size(), 1);
+  ASSERT_EQ(menu.actions().size(), 1);
   bool validation_shown = false;
   QSignalSpy updates(work, &BehaviorTreeDataModel::parameterUpdated);
   QTimer::singleShot(0, &menu, [&] {
@@ -185,48 +177,46 @@ void BtCpp4Test::scriptConditions() {
     }
   });
   menu.actions().front()->trigger();
-  QVERIFY(validation_shown);
-  QCOMPARE(updates.size(), 1);
+  ASSERT_TRUE(validation_shown);
+  ASSERT_EQ(updates.size(), 1);
 
   const auto updated = editor.saveToXML();
   QDomDocument doc;
-  QVERIFY(doc.setContent(updated));
+  ASSERT_TRUE(doc.setContent(updated));
   VerifyXml4(doc, editor.registeredModels());
   auto invalid_script = updated;
   invalid_script.replace("_onStart=\"counter += 2\"", "_onStart=\"=\"");
-  QVERIFY(doc.setContent(invalid_script));
-  QVERIFY_EXCEPTION_THROWN(
-      VerifyXml4(doc, editor.registeredModels(), false, false),
-      std::runtime_error);
+  ASSERT_TRUE(doc.setContent(invalid_script));
+  ASSERT_THROW(VerifyXml4(doc, editor.registeredModels(), false, false),
+               std::runtime_error);
   auto edited_tree = factory.createTreeFromText(updated.toStdString());
-  QCOMPARE(edited_tree.tickOnce(), NodeStatus::SUCCESS);
-  QCOMPARE(edited_tree.rootBlackboard()->get<int>("counter"), 4);
+  ASSERT_EQ(edited_tree.tickOnce(), NodeStatus::SUCCESS);
+  ASSERT_EQ(edited_tree.rootBlackboard()->get<int>("counter"), 4);
 
   auto invalid = xml;
   invalid.replace(
       QStringLiteral(
           "        <Script name=\"Cleanup\" code=\"counter += 1\"/>\n"),
       QString());
-  QVERIFY(!editor.loadFromXML(invalid, &error));
-  QVERIFY(error.contains("Finally"));
-  QCOMPARE(editor.saveToXML(), updated);
+  ASSERT_TRUE(!editor.loadFromXML(invalid, &error));
+  ASSERT_TRUE(error.contains("Finally"));
+  ASSERT_EQ(editor.saveToXML(), updated);
 }
 
-void BtCpp4Test::portDiagnostics() {
+TEST(BtCpp4Test, portDiagnostics) {
   const QString xml = QStringLiteral(R"(
 <root BTCPP_format="4">
   <BehaviorTree ID="Mission"><Sleep msecs="1"/></BehaviorTree>
 </root>)");
   MainWindow editor(GraphicMode::EDITOR);
   QString error;
-  QVERIFY2(editor.loadFromXML(xml, &error), qPrintable(error));
+  ASSERT_TRUE(editor.loadFromXML(xml, &error)) << qPrintable(error);
   QDomDocument doc;
-  QVERIFY(doc.setContent(xml));
-  QVERIFY_EXCEPTION_THROWN(VerifyXml4(doc, editor.registeredModels()),
-                           std::runtime_error);
+  ASSERT_TRUE(doc.setContent(xml));
+  ASSERT_THROW(VerifyXml4(doc, editor.registeredModels()), std::runtime_error);
 
   auto* sleep = nodeModel(editor, "Mission", "Sleep");
-  QVERIFY(sleep);
+  ASSERT_TRUE(sleep);
   bool warning = false;
   for (const auto* label : sleep->embeddedWidget()->findChildren<QLabel*>()) {
     if (label->text() == "msecs") {
@@ -234,96 +224,93 @@ void BtCpp4Test::portDiagnostics() {
                 !label->styleSheet().isEmpty();
     }
   }
-  QVERIFY(warning);
+  ASSERT_TRUE(warning);
 
   auto* tab = editor.getTabByName("Mission");
-  QVERIFY(tab);
+  ASSERT_TRUE(tab);
   tab->setPortValidationEnabled(false);
   VerifyXml4(doc, editor.registeredModels(), false, false);
   QMenu relaxed(&editor);
   sleep->addAttributeActions(&relaxed);
-  QCOMPARE(relaxed.actions().size(), 1);
-  QVERIFY(editor.saveToXML().contains("msecs=\"1\""));
+  ASSERT_EQ(relaxed.actions().size(), 1);
+  ASSERT_TRUE(editor.saveToXML().contains("msecs=\"1\""));
   tab->setPortValidationEnabled(true);
 
   QMenu menu(&editor);
   sleep->addAttributeActions(&menu);
-  QCOMPARE(menu.actions().size(), 2);
+  ASSERT_EQ(menu.actions().size(), 2);
   auto* fixes = menu.actions().back()->menu();
-  QVERIFY(fixes);
+  ASSERT_TRUE(fixes);
   auto* msecs = fixes->actions().front()->menu();
-  QVERIFY(msecs);
-  QCOMPARE(msecs->actions().front()->text(), QString("Use 'msec'"));
+  ASSERT_TRUE(msecs);
+  ASSERT_EQ(msecs->actions().front()->text(), QString("Use 'msec'"));
   msecs->actions().front()->trigger();
   const auto exported = editor.saveToXML();
-  QVERIFY(exported.contains("msec=\"1\""));
-  QVERIFY(!exported.contains("msecs="));
-  QVERIFY(doc.setContent(exported));
+  ASSERT_TRUE(exported.contains("msec=\"1\""));
+  ASSERT_TRUE(!exported.contains("msecs="));
+  ASSERT_TRUE(doc.setContent(exported));
   VerifyXml4(doc, editor.registeredModels());
   BT::BehaviorTreeFactory factory;
   auto tree = factory.createTreeFromText(exported.toStdString());
-  QCOMPARE(tree.tickWhileRunning(), NodeStatus::SUCCESS);
+  ASSERT_EQ(tree.tickWhileRunning(), NodeStatus::SUCCESS);
 
   const QString declared = QStringLiteral(R"(
 <root BTCPP_format="4">
   <BehaviorTree ID="Mission"><Action ID="Custom" typo="1"/></BehaviorTree>
   <TreeNodesModel><Action ID="Custom"><input_port name="actual" type="int"/></Action></TreeNodesModel>
 </root>)");
-  QVERIFY(doc.setContent(declared));
+  ASSERT_TRUE(doc.setContent(declared));
   auto models = ReadTreeNodesModel(doc.documentElement());
-  QCOMPARE(models.at("Custom").ports.size(), size_t(1));
-  QVERIFY_EXCEPTION_THROWN(VerifyXml4(doc, models), std::runtime_error);
+  ASSERT_EQ(models.at("Custom").ports.size(), size_t(1));
+  ASSERT_THROW(VerifyXml4(doc, models), std::runtime_error);
 
   editor.onAddToModelRegistry(models.at("Custom"));
   auto without_declaration = declared;
   without_declaration.remove(
       "  <TreeNodesModel><Action ID=\"Custom\"><input_port name=\"actual\" "
       "type=\"int\"/></Action></TreeNodesModel>\n");
-  QVERIFY2(editor.loadFromXML(without_declaration, &error), qPrintable(error));
-  QCOMPARE(editor.registeredModels().at("Custom").ports.size(), size_t(1));
-  QVERIFY(editor.registeredModels().at("Custom").ports.count("actual"));
-  QVERIFY(doc.setContent(editor.saveToXML()));
-  QVERIFY_EXCEPTION_THROWN(VerifyXml4(doc, editor.registeredModels()),
-                           std::runtime_error);
+  ASSERT_TRUE(editor.loadFromXML(without_declaration, &error))
+      << qPrintable(error);
+  ASSERT_EQ(editor.registeredModels().at("Custom").ports.size(), size_t(1));
+  ASSERT_TRUE(editor.registeredModels().at("Custom").ports.count("actual"));
+  ASSERT_TRUE(doc.setContent(editor.saveToXML()));
+  ASSERT_THROW(VerifyXml4(doc, editor.registeredModels()), std::runtime_error);
 
   CustomNodeDialog dialog(models, "Custom");
   auto* table = dialog.findChild<QTableWidget*>("tableWidget");
   auto* buttons = dialog.findChild<QDialogButtonBox*>("buttonBox");
-  QVERIFY(table && buttons);
+  ASSERT_TRUE(table && buttons);
   auto* item = table->item(0, 0);
   auto* ok = buttons->button(QDialogButtonBox::Ok);
-  QVERIFY(item && ok && ok->isEnabled());
+  ASSERT_TRUE(item && ok && ok->isEnabled());
   item->setText("_onlyIf");
-  QVERIFY(!ok->isEnabled());
-  QVERIFY(item->toolTip().contains("reserved"));
+  ASSERT_TRUE(!ok->isEnabled());
+  ASSERT_TRUE(item->toolTip().contains("reserved"));
   item->setText("corrected");
-  QVERIFY(ok->isEnabled());
-  QVERIFY(item->toolTip().isEmpty());
-  QCOMPARE(dialog.getTreeNodeModel().ports.at("corrected").type_name,
-           QString("int"));
+  ASSERT_TRUE(ok->isEnabled());
+  ASSERT_TRUE(item->toolTip().isEmpty());
+  ASSERT_EQ(dialog.getTreeNodeModel().ports.at("corrected").type_name,
+            QString("int"));
 }
 
-void BtCpp4Test::runtimeLog() {
+TEST(BtCpp4Test, runtimeLog) {
   BT::BehaviorTreeFactory factory;
   auto tree = factory.createTreeFromText(TreeXml);
   QTemporaryDir directory;
-  QVERIFY(directory.isValid());
+  ASSERT_TRUE(directory.isValid());
   const auto path = directory.filePath("runtime.btlog");
   {
     BT::FileLogger2 logger(tree, path.toStdString());
-    QVERIFY(tree.tickOnce() == NodeStatus::SUCCESS);
+    ASSERT_TRUE(tree.tickOnce() == NodeStatus::SUCCESS);
     tree.haltTree();
   }
   QFile log_file(path);
-  QVERIFY(log_file.open(QIODevice::ReadOnly));
+  ASSERT_TRUE(log_file.open(QIODevice::ReadOnly));
   const auto bytes = log_file.readAll();
   const auto log = Replay::read(bytes);
-  QCOMPARE(log.subtrees.size(), size_t(3));
-  QCOMPARE(log.subtrees.front().name, QString("Mission"));
-  QVERIFY(log.subtrees.at(1).name != log.subtrees.at(2).name);
-  QVERIFY(!log.transitions.empty());
-  QVERIFY_EXCEPTION_THROWN(Replay::read(bytes.chopped(1)), std::exception);
+  ASSERT_EQ(log.subtrees.size(), size_t(3));
+  ASSERT_EQ(log.subtrees.front().name, QString("Mission"));
+  ASSERT_TRUE(log.subtrees.at(1).name != log.subtrees.at(2).name);
+  ASSERT_TRUE(!log.transitions.empty());
+  ASSERT_THROW(Replay::read(bytes.chopped(1)), std::exception);
 }
-
-QTEST_MAIN(BtCpp4Test)
-#include "btcpp4_test.moc"

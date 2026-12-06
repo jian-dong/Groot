@@ -25,4 +25,4 @@ tree.tickWhileRunning();
 
 For SQLite, enable `BTCPP_SQLITE_LOGGING` when building the executor and use `BT::SqliteLogger` from `behaviortree_cpp/loggers/bt_sqlite_logger.h`. Its third constructor argument appends a new session when it is `true`.
 
-The `replay_test` suite exercises both BehaviorTree.CPP 4.11.1 loggers, subtree navigation, variable-speed playback, inclusion and exclusion, filtered JSON export, zoom-window playback, and running-time statistics.
+The `ReplayTest` suite exercises both BehaviorTree.CPP 4.11.1 loggers, subtree navigation, variable-speed playback, inclusion and exclusion, filtered JSON export, zoom-window playback, and running-time statistics.

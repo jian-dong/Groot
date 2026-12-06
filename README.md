@@ -10,10 +10,13 @@ Use a C++17 compiler, CMake 3.20 or newer, and Qt 6. The Linux build uses Qt Wid
 sudo apt-get install build-essential cmake git ninja-build libsqlite3-dev \
   libzmq3-dev cppzmq-dev qt6-base-dev qt6-svg-dev
 
+git submodule update --init depend/googletest
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
-QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+QT_QPA_PLATFORM=offscreen ./build/test/workbench_tests
 ```
+
+The GoogleTest executable accepts `--gtest_list_tests` and `--gtest_filter='WorkspaceTest.*'`. Set `-DBUILD_TESTING=OFF` to build just the application without initializing the GoogleTest submodule.
 
 Set `-DGROOT_ENABLE_MONITOR=OFF` to build the editor and replay without the ZeroMQ dependency. CMake fetches the pinned BehaviorTree.CPP source by default. To use a local checkout of the pinned revision, pass `-DGROOT_BTCPP_SOURCE_DIR=/absolute/path/to/BehaviorTree.CPP`.
 
