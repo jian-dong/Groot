@@ -16,8 +16,7 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
 
 void RecursivelyCreateXml(const QtNodes::FlowScene& scene, QDomDocument& doc,
                           QDomElement& parent_element,
-                          const QtNodes::Node* node, bool format4,
-                          bool explicitTags = false,
+                          const QtNodes::Node* node, bool explicitTags = false,
                           bool omitEmptyPorts = false);
 
 QMap<QString, QStringList> AnalyzeSubtreeReferences(const QDomDocument& doc);

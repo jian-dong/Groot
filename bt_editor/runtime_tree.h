@@ -24,6 +24,5 @@ struct RuntimeTree {
 // Each scene includes its synthetic Root at index 0. Publisher UIDs only
 // refer to the real nodes at indices 1 and above.
 RuntimeTree parseRuntimeTree(const QByteArray& xml);
-RuntimeTree parseLegacyRuntimeTree(const char* data, size_t size);
 
 #endif

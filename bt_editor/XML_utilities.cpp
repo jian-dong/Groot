@@ -82,7 +82,6 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
                               const NodeModels& knownModels) {
   NodeModels models;
   std::set<QString> declared_models;
-  const bool format4 = root.attribute("BTCPP_format") == "4";
 
   auto model_root = root.firstChildElement("TreeNodesModel");
 
@@ -101,10 +100,7 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
   std::vector<QDomElement> pending;
   for (auto tree = root.lastChildElement("BehaviorTree"); !tree.isNull();
        tree = tree.previousSiblingElement("BehaviorTree")) {
-    auto node = tree.firstChildElement();
-    if (node.tagName() == "Root") {
-      node = node.firstChildElement();
-    }
+    const auto node = tree.firstChildElement();
     if (!node.isNull()) {
       pending.push_back(node);
     }
@@ -127,13 +123,13 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
     if (model.registration_ID.isEmpty()) {
       continue;
     }
-    const bool subtree4 = format4 && model.type == NodeType::SUBTREE;
+    const bool subtree = model.type == NodeType::SUBTREE;
     const auto known = knownModels.find(model.registration_ID);
-    if (format4 && !subtree4 && known != knownModels.end()) {
+    if (!subtree && known != knownModels.end()) {
       models.try_emplace(known->first, known->second);
       continue;
     }
-    if (subtree4) {
+    if (subtree) {
       for (auto& [name, port] : model.ports) {
         port.inferred_subtree_remapping = true;
       }
@@ -149,8 +145,7 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
     }
     auto [entry, inserted] = models.try_emplace(model.registration_ID, model);
     if (!inserted && entry->second.type == model.type &&
-        (!format4 || subtree4 ||
-         declared_models.count(model.registration_ID) == 0)) {
+        (subtree || declared_models.count(model.registration_ID) == 0)) {
       entry->second.ports.insert(model.ports.begin(), model.ports.end());
     }
   }
@@ -159,8 +154,7 @@ NodeModels ReadTreeNodesModel(const QDomElement& root,
 
 void RecursivelyCreateXml(const FlowScene& scene, QDomDocument& doc,
                           QDomElement& parent_element, const Node* node,
-                          bool format4, bool explicitTags,
-                          bool omitEmptyPorts) {
+                          bool explicitTags, bool omitEmptyPorts) {
   const QtNodes::NodeDataModel* node_model = node->nodeDataModel();
 
   const auto* bt_node = dynamic_cast<const BehaviorTreeDataModel*>(node_model);
@@ -168,7 +162,7 @@ void RecursivelyCreateXml(const FlowScene& scene, QDomDocument& doc,
   QString registration_name = bt_node->registrationName();
   QDomElement element;
 
-  if ((format4 && !explicitTags && bt_node->nodeType() != NodeType::SUBTREE) ||
+  if ((!explicitTags && bt_node->nodeType() != NodeType::SUBTREE) ||
       BuiltinNodeModels().count(registration_name) != 0) {
     element = doc.createElement(registration_name.toStdString().c_str());
   } else {
@@ -186,7 +180,7 @@ void RecursivelyCreateXml(const FlowScene& scene, QDomDocument& doc,
     element.setAttribute("name", bt_node->instanceName().toStdString().c_str());
   }
 
-  auto port_mapping = bt_node->getCurrentPortMapping(format4);
+  auto port_mapping = bt_node->getCurrentPortMapping(true);
   for (const auto& port_it : port_mapping) {
     if (!omitEmptyPorts || !port_it.second.isEmpty() ||
         port_it.first.startsWith('_')) {
@@ -199,7 +193,7 @@ void RecursivelyCreateXml(const FlowScene& scene, QDomDocument& doc,
   if (!is_subtree_expanded) {
     auto node_children = getChildren(scene, *node, true);
     for (const QtNodes::Node* child : node_children) {
-      RecursivelyCreateXml(scene, doc, element, child, format4, explicitTags,
+      RecursivelyCreateXml(scene, doc, element, child, explicitTags,
                            omitEmptyPorts);
     }
   }
@@ -343,7 +337,7 @@ QString NodeAttributeWarning(const NodeModel& model, const QString& name,
   } else if (!BT::IsReservedAttribute(key)) {
     const auto declared = model.ports.count(name) != 0;
     const bool valid_name = BT::IsAllowedPortName(key);
-    if (declared && !valid_name && name != "__shared_blackboard") {
+    if (declared && !valid_name) {
       return QObject::
           tr("Port '%1' must start with a letter and use a valid port name.")
               .arg(name);
@@ -362,8 +356,7 @@ void VerifyXml4(const QDomDocument& doc, const NodeModels& models,
   std::unordered_map<std::string, BT::NodeType> registered_nodes;
   for (const auto& [name, model] : models) {
     // A subtree ID names a tree, not a registered node type.
-    if (model.type != NodeType::SUBTREE &&
-        LegacyBuiltinNodeModels().count(name) == 0) {
+    if (model.type != NodeType::SUBTREE) {
       registered_nodes.emplace(name.toStdString(), model.type);
     }
   }

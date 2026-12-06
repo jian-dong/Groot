@@ -285,7 +285,7 @@ void EditorTest::undoRedo() {
     auto prev_tree = getAbstractTree();
     size_t prev_node_count = prev_tree.nodesCount();
 
-    auto node = prev_tree.findFirstNode("DoSequenceStar");
+    auto node = prev_tree.findFirstNode("DoSequenceWithMemory");
     QVERIFY(node && node->graphic_node);
     auto& item = node->graphic_node->nodeGraphicsObject();
     container->scene()->clearSelection();
@@ -570,7 +570,7 @@ void EditorTest::clearModels() {
   // auto view = container->view();
 
   auto abs_tree = getAbstractTree();
-  auto node = abs_tree.findFirstNode("DoSequenceStar");
+  auto node = abs_tree.findFirstNode("DoSequenceWithMemory");
 
   QTimer::singleShot(300, [&]() {
     // No message box expected

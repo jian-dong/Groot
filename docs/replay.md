@@ -1,10 +1,10 @@
 # Replay and profile an execution
 
-Open **Replay** mode and choose **Load Log**. Workbench can read binary `.btlog` files from BehaviorTree.CPP 4 and its live monitor, SQLite `.btdb` and `.db3` recordings, and Groot 1 `.fbl` logs. For a database with multiple recordings, select a session by its ID and date. Workbench opens the database read-only.
+Open **Replay** mode and choose **Load Log**. Workbench reads `.btlog` files from the pinned BehaviorTree.CPP FileLogger2 or its live monitor, and SQLite `.btdb` or `.db3` recordings with the current `Transitions` schema. For a database with multiple recordings, select a session by its ID and date. Workbench opens the database read-only.
 
 The table lists recorded status changes. Select a row to show its state on the canvas and open the tab for that node's subtree instance. Use the slider or transition number to seek. You can play and pause the recording at speeds from 0.25× through 8×.
 
-Use **Include by node name or type** and **Exclude by node name or type** together to select which nodes appear in the transition table. Each accepts part of an instance name or registration ID. Set **From** and **Through** above the table to filter by time. Both endpoints are inclusive. Time is relative to recording start for `.btlog` and to the first recorded transition for SQLite and `.fbl`.
+Use **Include by node name or type** and **Exclude by node name or type** together to select which nodes appear in the transition table. Each accepts part of an instance name or registration ID. Set **From** and **Through** above the table to filter by time. Both endpoints are inclusive. Time is relative to recording start for `.btlog` and to the first recorded transition for SQLite.
 
 The controls beside **Timeline** change the playback window independently of those filters. Use **+** and **−** to zoom around the selected transition, **Range…** to enter precise time bounds, and **Full** to restore the complete timeline. Playback stops at the last transition in the window. Selecting a transition outside the window pans the timeline to include it. Playback reconstructs the recorded state from all transitions, including rows hidden by filters.
 
@@ -25,4 +25,4 @@ tree.tickWhileRunning();
 
 For SQLite, enable `BTCPP_SQLITE_LOGGING` when building the executor and use `BT::SqliteLogger` from `behaviortree_cpp/loggers/bt_sqlite_logger.h`. Its third constructor argument appends a new session when it is `true`.
 
-The `replay_test` suite exercises both BehaviorTree.CPP 4.11.1 loggers, the legacy fixture, subtree navigation, variable-speed playback, inclusion and exclusion, filtered JSON export, zoom-window playback, and running-time statistics. A separate compatibility check built both loggers from BehaviorTree.CPP 4.3.8 and recovered all 13 transitions across two instances of the same subtree from each format.
+The `replay_test` suite exercises both BehaviorTree.CPP 4.11.1 loggers, subtree navigation, variable-speed playback, inclusion and exclusion, filtered JSON export, zoom-window playback, and running-time statistics.

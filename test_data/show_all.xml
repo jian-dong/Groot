@@ -1,4 +1,4 @@
-<root main_tree_to_execute="BehaviorTree">
+<root BTCPP_format="4" main_tree_to_execute="BehaviorTree">
     <!-- ////////// -->
     <BehaviorTree ID="BehaviorTree">
         <Sequence>
@@ -9,22 +9,22 @@
                     </Repeat>
                 </ReactiveFallback>
             </Fallback>
-            <SequenceStar name="DoSequenceStar">
+            <SequenceWithMemory name="DoSequenceWithMemory">
                 <RetryUntilSuccessful num_attempts="1">
-                    <BlackboardCheckString value_A="" return_on_mismatch="" value_B="">
+                    <Precondition if="true" else="FAILURE">
                         <AlwaysSuccess/>
-                    </BlackboardCheckString>
+                    </Precondition>
                 </RetryUntilSuccessful>
-            </SequenceStar>
+            </SequenceWithMemory>
             <Inverter>
                 <ForceFailure>
                     <ForceSuccess>
-                        <SetBlackboard value="value" output_key=""/>
+                        <SetBlackboard value="value" output_key="demo"/>
                     </ForceSuccess>
                 </ForceFailure>
             </Inverter>
             <ReactiveSequence>
-                <Action ID="Pippo"/>
+                <Pippo/>
             </ReactiveSequence>
         </Sequence>
     </BehaviorTree>

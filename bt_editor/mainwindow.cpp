@@ -39,17 +39,12 @@ using QtNodes::NodeGraphicsObject;
 using QtNodes::NodeState;
 
 MainWindow::MainWindow(GraphicMode initial_mode, const QString& monitor_address,
-                       const QString& monitor_pub_port,
                        const QString& monitor_srv_port,
                        const bool monitor_autoconnect, QWidget* parent)
     : QMainWindow(parent),
       ui(new Ui::MainWindow),
       _current_mode(initial_mode),
-      _current_layout(QtNodes::PortLayout::Vertical),
-      _monitor_address(monitor_address),
-      _monitor_publisher_port(monitor_pub_port),
-      _monitor_server_port(monitor_srv_port),
-      _monitor_autoconnect(monitor_autoconnect) {
+      _current_layout(QtNodes::PortLayout::Vertical) {
   ui->setupUi(this);
   setupWorkspaceTools();
 
@@ -97,8 +92,8 @@ MainWindow::MainWindow(GraphicMode initial_mode, const QString& monitor_address,
   ui->leftFrame->layout()->addWidget(_replay_widget);
 
 #ifdef ZMQ_FOUND
-  _monitor_widget = new SidepanelMonitor(
-      this, _monitor_address, _monitor_publisher_port, _monitor_server_port);
+  _monitor_widget =
+      new SidepanelMonitor(this, monitor_address, monitor_srv_port);
   ui->leftFrame->layout()->addWidget(_monitor_widget);
 
   connect(ui->toolButtonConnect, &QToolButton::clicked, _monitor_widget,
@@ -331,9 +326,8 @@ bool MainWindow::loadFromXML(const QString& xml_text, QString* error) {
     return fail(tr("Expected an XML document with a <root> element."));
   }
 
-  const QString format = root.attribute("BTCPP_format");
-  if (!format.isEmpty() && format != "3" && format != "4") {
-    return fail(tr("Unsupported BehaviorTree.CPP XML format: %1").arg(format));
+  if (root.attribute("BTCPP_format") != "4") {
+    return fail(tr("BehaviorTree.CPP XML must declare BTCPP_format=\"4\"."));
   }
   QString main_tree = root.attribute("main_tree_to_execute");
   const auto custom_models = ReadTreeNodesModel(root, _treenode_models);
@@ -347,9 +341,7 @@ bool MainWindow::loadFromXML(const QString& xml_text, QString* error) {
   std::vector<std::pair<QString, AbsBehaviorTree>> trees;
   std::set<QString> tree_names;
   try {
-    if (format == "4") {
-      VerifyXml4(document, models, true);
-    }
+    VerifyXml4(document, models, true);
     for (auto element = root.firstChildElement("BehaviorTree");
          !element.isNull();
          element = element.nextSiblingElement("BehaviorTree")) {
@@ -386,7 +378,6 @@ bool MainWindow::loadFromXML(const QString& xml_text, QString* error) {
     }
     clearTabs();
     _main_tree = main_tree;
-    _btcpp_format = format;
     for (const auto& [name, tree] : trees) {
       auto* tab = createTab(name);
       const QSignalBlocker blocker(tab);
@@ -464,9 +455,7 @@ QDomDocument MainWindow::buildEditorDocument() const {
 
   QDomElement root = doc.createElement("root");
   doc.appendChild(root);
-  if (!_btcpp_format.isEmpty()) {
-    root.setAttribute("BTCPP_format", _btcpp_format);
-  }
+  root.setAttribute("BTCPP_format", "4");
 
   if (_main_tree.isEmpty() == false) {
     root.setAttribute("main_tree_to_execute", _main_tree.toStdString().c_str());
@@ -484,8 +473,7 @@ QDomDocument MainWindow::buildEditorDocument() const {
 
     if (auto* root_node = findRoot(*scene)) {
       for (const auto* child : getChildren(*scene, *root_node, true)) {
-        RecursivelyCreateXml(*scene, doc, root_element, child,
-                             _btcpp_format == "4", explicitTags,
+        RecursivelyCreateXml(*scene, doc, root_element, child, explicitTags,
                              omitEmptyPorts);
       }
     }
@@ -743,7 +731,6 @@ MainWindow::SavedState MainWindow::saveCurrentState() {
   SavedState saved;
   int index = ui->tabWidget->currentIndex();
   saved.main_tree = _main_tree;
-  saved.btcpp_format = _btcpp_format;
   saved.models = _treenode_models;
   saved.project = _project;
   saved.current_tab_name = ui->tabWidget->tabText(index);
@@ -816,7 +803,6 @@ void MainWindow::loadSavedStateFromJson(SavedState saved_state) {
   clearTabs();
 
   _main_tree = saved_state.main_tree;
-  _btcpp_format = saved_state.btcpp_format;
   _project = saved_state.project;
   setWindowFilePath(_project ? _project->entryPath() : QString());
   if (_treenode_models != saved_state.models) {
@@ -1223,7 +1209,6 @@ void MainWindow::onActionClearTriggered(bool create_new) {
   setWindowFilePath({});
   if (create_new) {
     createTab("BehaviorTree");
-    _btcpp_format = QStringLiteral("4");
     onTabSetMainTree(0);
   }
 
@@ -1408,7 +1393,6 @@ void MainWindow::switchMode(GraphicMode mode) {
     _redo_stack = std::move(workspace.redo);
   } else if (mode == GraphicMode::EDITOR) {
     createTab("BehaviorTree");
-    _btcpp_format = QStringLiteral("4");
     onTabSetMainTree(0);
     clearUndoStacks();
   }
@@ -1434,7 +1418,7 @@ void MainWindow::on_tabWidget_currentChanged(int index) {
 
 bool MainWindow::SavedState::operator==(
     const MainWindow::SavedState& other) const {
-  if (main_tree != other.main_tree || btcpp_format != other.btcpp_format ||
+  if (main_tree != other.main_tree ||
       current_tab_name != other.current_tab_name || models != other.models ||
       tab_order != other.tab_order || project != other.project ||
       json_states.size() != other.json_states.size()) {

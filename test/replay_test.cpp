@@ -96,11 +96,11 @@ void ReplayTest::basicLoad() {
       main_win->findChild<SidepanelReplay*>("SidepanelReplay");
   QVERIFY2(sidepanel_replay, "Can't get pointer to SidepanelReplay");
 
-  QByteArray log = readFile("://crossdoor_trace.fbl");
+  const auto log = testLog();
   QString error;
   QVERIFY2(sidepanel_replay->loadLog(log, &error), qPrintable(error));
 
-  QCOMPARE(sidepanel_replay->transitionsCount(), size_t(27));
+  QCOMPARE(sidepanel_replay->transitionsCount(), size_t(5));
 }
 
 void ReplayTest::loadFromFileDialog() {
@@ -510,10 +510,8 @@ void ReplayTest::incompleteTransitionPreservesLog() {
   QString error;
   QVERIFY2(panel->loadLog(testLog(), &error), qPrintable(error));
   QCOMPARE(panel->transitionsCount(), size_t(5));
-  auto legacy = readFile("://crossdoor_trace.fbl");
-  legacy.chop(1);
-  QVERIFY(!panel->loadLog(legacy, &error));
-  QVERIFY(!error.isEmpty());
+  QVERIFY(!panel->loadLog(QByteArray::fromHex("080000004254464c"), &error));
+  QVERIFY(error.contains("FileLogger2"));
   auto modern = testLog();
   modern.chop(1);
   QVERIFY(!panel->loadLog(modern, &error));

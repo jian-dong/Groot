@@ -157,8 +157,6 @@ void CustomNodeDialog::checkValid() {
   for (int row = 0; row < ui->tableWidget->rowCount(); ++row) {
     auto* item = ui->tableWidget->item(row, 0);
     const auto key = item ? item->text() : QString();
-    const bool legacy_remapping = ui->comboBox->currentText() == "SubTree" &&
-                                  key == "__shared_blackboard";
     QString error;
     if (key.isEmpty()) {
       error = tr("Name this port.");
@@ -166,7 +164,7 @@ void CustomNodeDialog::checkValid() {
       error =
           tr("The XML attribute '%1' is reserved. Choose another port name.")
               .arg(key);
-    } else if (!legacy_remapping && !BT::IsAllowedPortName(key.toStdString())) {
+    } else if (!BT::IsAllowedPortName(key.toStdString())) {
       error =
           tr("Port names must start with a letter and use valid XML name "
              "characters.");
@@ -247,42 +245,6 @@ void CustomNodeDialog::on_pushButtonRemove_pressed() {
   auto selected = ui->tableWidget->selectionModel()->selectedRows();
   for (const auto& index : selected) {
     ui->tableWidget->removeRow(index.row());
-  }
-  checkValid();
-}
-
-void CustomNodeDialog::on_comboBox_currentIndexChanged(
-    const QString& node_type) {
-  auto shared_items =
-      ui->tableWidget->findItems("__shared_blackboard", Qt::MatchExactly);
-  if (node_type == "SubTree") {
-    if (shared_items.empty()) {
-      int row = ui->tableWidget->rowCount();
-      ui->tableWidget->setRowCount(row + 1);
-
-      auto key_item = new QTableWidgetItem("__shared_blackboard");
-      key_item->setFlags(key_item->flags() & ~Qt::ItemIsEditable);
-
-      auto direction_item = new QTableWidgetItem("Input");
-      direction_item->setFlags(direction_item->flags() & ~Qt::ItemIsEditable);
-
-      auto value_item = new QTableWidgetItem("false");
-
-      auto description_item = new QTableWidgetItem(
-          "If false (default), the Subtree has an isolated blackboard and "
-          "needs port remapping");
-      description_item->setFlags(description_item->flags() &
-                                 ~Qt::ItemIsEditable);
-
-      ui->tableWidget->setItem(row, 0, key_item);
-      ui->tableWidget->setItem(row, 1, direction_item);
-      ui->tableWidget->setItem(row, 2, value_item);
-      ui->tableWidget->setItem(row, 3, description_item);
-    }
-  } else {
-    for (const auto& item : shared_items) {
-      ui->tableWidget->removeRow(item->row());
-    }
   }
   checkValid();
 }

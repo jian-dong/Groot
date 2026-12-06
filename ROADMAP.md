@@ -5,15 +5,15 @@
 - [x] Build Groot 1 from `70973d0` against Qt 5.15.13 and its pinned v3 submodule.
 - [x] Run the original editor against the CrossDoor fixture and export SVG.
 - [x] Capture the original test crash, inspect the core in REA, and trace the call stack in GDB.
-- [x] Move the application to target-based CMake and C++17 with one linked BehaviorTree.CPP 4 runtime. Keep legacy FlatBuffers declarations for older logs.
+- [x] Move the application to target-based CMake and C++17 with the pinned BehaviorTree.CPP runtime. Use its XML, publisher protocol and log formats throughout the application.
 - [x] Require Qt 6 for the Workbench build and verify it with Qt 6.4.2.
 
 ## BehaviorTree.CPP 4 and user workflows
 
-- [x] Verify XML import and export, legacy round trips, subtree remapping and execution order with the editor suite and a real BehaviorTree.CPP factory.
+- [x] Verify XML format 4 round trips, subtree remapping and execution order with the editor suite and a real BehaviorTree.CPP factory.
 - [x] Verify multi-file editing, search, XML preview, side-by-side inspection, undo and redo.
 - [x] Verify live discovery, status, Blackboards, recording, reconnection, and debugger state transitions with actual loopback publishers.
-- [x] Verify binary, legacy and SQLite replay, including filtering, variable speed, running time and per-status counts.
+- [x] Verify FileLogger2 and SQLite replay, including filtering, variable speed, running time and per-status counts.
 - [x] Verify include editing, per-file saves, XML preferences, hierarchy and port diagnostics, themes, shortcuts and graph image export.
 - [x] Verify saved debugger hooks, quick breakpoint responses, structured Blackboard entries, and the independent replay timeline and JSON export.
 

@@ -52,7 +52,6 @@ GraphicMode getGraphicModeFromString(const QString& str);
 const char* toStr(GraphicMode type);
 
 const NodeModels& BuiltinNodeModels();
-const NodeModels& LegacyBuiltinNodeModels();
 
 //--------------------------------
 struct AbstractTreeNode {

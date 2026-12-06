@@ -120,12 +120,69 @@ class MonitorTest : public QObject {
 
  private slots:
   void liveWorkflow();
+  void rejectsUnsupportedPublisher_data();
+  void rejectsUnsupportedPublisher();
   void hookConfigurationRoundTrip();
   void structuredBlackboard();
   void nodeReplacement_data();
   void nodeReplacement();
   void largeRuntime();
 };
+
+void MonitorTest::rejectsUnsupportedPublisher_data() {
+  QTest::addColumn<int>("protocol");
+  QTest::addColumn<QString>("version_attribute");
+  QTest::addColumn<QString>("message");
+  QTest::newRow("old protocol")
+      << 1 << QStringLiteral(" BTCPP_version=\"4.11\"")
+      << QStringLiteral("Unsupported Groot2 publisher protocol version");
+  QTest::newRow("old version") << int(BT::Monitor::kProtocolID)
+                               << QStringLiteral(" BTCPP_version=\"4.7\"")
+                               << QStringLiteral("executor reports 4.7");
+  QTest::newRow("missing version")
+      << int(BT::Monitor::kProtocolID) << QString()
+      << QStringLiteral("executor reports no version");
+}
+
+void MonitorTest::rejectsUnsupportedPublisher() {
+  QFETCH(int, protocol);
+  QFETCH(QString, version_attribute);
+  QFETCH(QString, message);
+
+  zmq::context_t context(1);
+  zmq::socket_t server(context, zmq::socket_type::rep);
+  server.set(zmq::sockopt::linger, 0);
+  server.bind("tcp://127.0.0.1:*");
+  const auto endpoint =
+      QString::fromStdString(server.get(zmq::sockopt::last_endpoint));
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", endpoint.section(':', -1));
+  monitor.set_load_tree_timeout_ms(3000);
+  QSignalSpy opened(&monitor, &SidepanelMonitor::loadBehaviorTree);
+  monitor.on_Connect();
+
+  zmq::message_t request;
+  QTRY_VERIFY(!request.empty() ||
+              server.recv(request, zmq::recv_flags::dontwait).has_value());
+  QCOMPARE(request.size(), BT::Monitor::RequestHeader::size());
+  BT::Monitor::ReplyHeader reply;
+  reply.request = BT::Monitor::DeserializeRequestHeader(request.to_string());
+  QCOMPARE(reply.request.protocol, BT::Monitor::kProtocolID);
+  reply.request.protocol = protocol;
+  const auto header = BT::Monitor::SerializeHeader(reply);
+  const auto xml = QStringLiteral(
+                       "<root BTCPP_format=\"4\"%1><BehaviorTree ID=\"Main\">"
+                       "<AlwaysSuccess _uid=\"1\"/></BehaviorTree></root>")
+                       .arg(version_attribute)
+                       .toStdString();
+  QVERIFY(server.send(zmq::buffer(header), zmq::send_flags::sndmore));
+  QVERIFY(server.send(zmq::buffer(xml), zmq::send_flags::none));
+
+  QTRY_VERIFY(!monitor.needsDisconnect());
+  QCOMPARE(opened.count(), 0);
+  auto* activity = monitor.findChild<QLabel*>("monitorActivity");
+  QVERIFY(activity);
+  QVERIFY2(activity->text().contains(message), qPrintable(activity->text()));
+}
 
 void MonitorTest::liveWorkflow() {
   BT::BehaviorTreeFactory factory;
@@ -153,7 +210,7 @@ void MonitorTest::liveWorkflow() {
   auto [publisher, port] = startPublisher(tree);
   publisher->setMaxHeartbeatDelay(std::chrono::seconds(2));
 
-  SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", QString::number(port));
   monitor.show();
   bool connected = false;
   QStringList subtrees;
@@ -345,7 +402,7 @@ void MonitorTest::hookConfigurationRoundTrip() {
   factory.registerBehaviorTreeFromText(xml);
   auto tree = factory.createTree("Main");
   auto [publisher, port] = startPublisher(tree);
-  SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", QString::number(port));
   monitor.show();
   bool connected = false;
   connect(&monitor, &SidepanelMonitor::connectionUpdate,
@@ -453,7 +510,7 @@ void MonitorTest::structuredBlackboard() {
       R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree></root>)",
       blackboard);
   auto [publisher, port] = startPublisher(tree);
-  SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", QString::number(port));
   monitor.on_Connect();
   auto* board = monitor.findChild<QTreeWidget*>("monitorBlackboardValues");
   QTRY_COMPARE(board->topLevelItemCount(), 2);
@@ -526,7 +583,7 @@ void MonitorTest::nodeReplacement() {
           .toStdString());
   auto tree = factory.createTree("Main");
   auto [publisher, port] = startPublisher(tree);
-  SidepanelMonitor monitor(nullptr, "127.0.0.1", {}, QString::number(port));
+  SidepanelMonitor monitor(nullptr, "127.0.0.1", QString::number(port));
   monitor.show();
   auto* nodes = monitor.findChild<QComboBox*>("monitorNode");
   const int uid = tree.rootNode()->UID();
@@ -561,8 +618,7 @@ void MonitorTest::largeRuntime() {
   auto tree = factory.createTreeFromText(source);
   auto [publisher, port] = startPublisher(tree);
 
-  MainWindow window(GraphicMode::MONITOR, "127.0.0.1", {},
-                    QString::number(port));
+  MainWindow window(GraphicMode::MONITOR, "127.0.0.1", QString::number(port));
   auto* monitor = window.findChild<SidepanelMonitor*>();
   QVERIFY(monitor);
   monitor->on_Connect();

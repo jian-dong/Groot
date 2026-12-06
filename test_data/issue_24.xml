@@ -1,4 +1,4 @@
-<root > 
+<root BTCPP_format="4">
     <BehaviorTree> 
         <Sequence> 
             <Action ID="very_very_long_name_incredibly_long"/> 

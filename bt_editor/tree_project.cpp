@@ -100,8 +100,9 @@ void TreeProject::readFile(const QString& path, QStringList& active,
     }
   }
   const auto root = source.document.documentElement();
-  if (root.tagName() != "root") {
-    fail(QStringLiteral("%1 must have a <root> element.").arg(path));
+  if (root.tagName() != "root" || root.attribute("BTCPP_format") != "4") {
+    fail(QStringLiteral("%1 must have a <root BTCPP_format=\"4\"> element.")
+             .arg(path));
   }
 
   _paths.append(path);
@@ -234,9 +235,7 @@ TreeProject TreeProject::saveIncludes(const QString& path,
       models.insert_or_assign(id, model);
     }
   }
-  if (combined_root.attribute("BTCPP_format") == "4") {
-    VerifyXml4(combined, models, true);
-  }
+  VerifyXml4(combined, models, true);
   for (auto tree = combined_root.firstChildElement("BehaviorTree");
        !tree.isNull(); tree = tree.nextSiblingElement("BehaviorTree")) {
     BuildTreeFromXML(tree, models);
@@ -266,15 +265,6 @@ QDomDocument TreeProject::combinedDocument() const {
   auto models = combined.createElement("TreeNodesModel");
   for (const auto& path : _paths) {
     const auto file_root = _sources.value(path).document.documentElement();
-    const auto file_format = file_root.attribute("BTCPP_format");
-    auto format = root.attribute("BTCPP_format");
-    if (!format.isEmpty() && !file_format.isEmpty() && file_format != format) {
-      fail(
-          QStringLiteral("XML formats differ in %1 and %2.").arg(_entry, path));
-    }
-    if (format.isEmpty() && !file_format.isEmpty()) {
-      root.setAttribute("BTCPP_format", file_format);
-    }
     for (auto tree = file_root.firstChildElement("BehaviorTree");
          !tree.isNull(); tree = tree.nextSiblingElement("BehaviorTree")) {
       root.appendChild(combined.importNode(tree, true));
@@ -329,7 +319,6 @@ bool TreeProject::hasChanges(const QDomDocument& editor_document) const {
   };
   if (editor.attribute("main_tree_to_execute") !=
           baseline.attribute("main_tree_to_execute") ||
-      editor.attribute("BTCPP_format") != baseline.attribute("BTCPP_format") ||
       differences(editor, baseline, "BehaviorTree") ||
       differences(editor.firstChildElement("TreeNodesModel"),
                   baseline.firstChildElement("TreeNodesModel"), {})) {
@@ -408,10 +397,7 @@ void TreeProject::save(const QDomDocument& editor_document,
     if (file.isEmpty() && !output.contains(target)) {
       QDomDocument fresh;
       auto root = fresh.createElement("root");
-      if (editor_root.hasAttribute("BTCPP_format")) {
-        root.setAttribute("BTCPP_format",
-                          editor_root.attribute("BTCPP_format"));
-      }
+      root.setAttribute("BTCPP_format", "4");
       fresh.appendChild(root);
       output.insert(target, fresh);
 

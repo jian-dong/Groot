@@ -146,9 +146,9 @@ void WorkspaceTest::xmlPreferences() {
   QTimer::singleShot(0, &window, [] {
     if (auto* dialog =
             qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-      if (auto* legacy =
-              dialog->findChild<QCheckBox*>("legacyXmlTagsPreference"))
-        legacy->setChecked(true);
+      if (auto* explicit_tags =
+              dialog->findChild<QCheckBox*>("explicitXmlTagsPreference"))
+        explicit_tags->setChecked(true);
       if (auto* omit =
               dialog->findChild<QCheckBox*>("omitEmptyPortsPreference"))
         omit->setChecked(true);
@@ -392,6 +392,10 @@ void WorkspaceTest::projectProtectsExternalChanges() {
   const QByteArray tree =
       R"(<root BTCPP_format="4"><BehaviorTree ID="Start"><AlwaysSuccess/></BehaviorTree></root>)";
   writeFile(path, manifest);
+  auto unsupported = tree;
+  unsupported.replace("BTCPP_format=\"4\"", "BTCPP_format=\"3\"");
+  writeFile(nested, unsupported);
+  QVERIFY_EXCEPTION_THROWN(TreeProject::open(path), std::exception);
   writeFile(nested, tree);
   auto project = TreeProject::open(path);
   auto combined = project.combinedDocument();

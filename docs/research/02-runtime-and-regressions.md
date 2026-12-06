@@ -14,7 +14,7 @@ REA_TSHARK_COMMAND=/absolute/path/to/tshark rea inspect-packet-capture capture.p
 
 A local post-processing check on the REA packet fields matched 35 request/reply headers on the control port by request ID and operation. The observed operations included status, blackboard, hook insertion, hook dump, breakpoint resume, hook removal, recording toggle, and transition retrieval. All decoded replies in this recording carried one runtime UUID. This check recognizes the short ZeroMQ message headers according to public BehaviorTree.CPP source. It does not reconstruct every TCP segment or decode all message bodies. The captured run predates the replacement-publisher assertion.
 
-## Earlier BehaviorTree.CPP runtime
+## Earlier BehaviorTree.CPP runtime (historical)
 
 A separate fixture linked to the public 4.7.2 tag ticked its own tree on a loopback-only container while an installed Workbench opened the monitor through `--autoconnect`. The fixture then produced a FileLogger2 log that the Workbench opened through its replay entry point. REA returned 79 payload-bearing frames. The capture contains the definition for `EarlierRuntime` and protocol-2 `T`, `S`, and `B` replies from port 47600. Evidence `ev_f8244e31d910c30fbfc65a27d82a79cbfbe0cf533283216fba4cdd654552602b` refers to capture digest `7964190d59e77ddf0f565dd4489c4dba65235c490861722f62deaff9fe4f69eb`.
 
@@ -32,7 +32,7 @@ The capture covers terminal output and a before/after snapshot of the SVG. The X
 
 ## Compatibility and scale
 
-`btcpp4_test` exports an edited tree and loads it through a real `BehaviorTreeFactory`. Two subtree instances remap a shared blackboard value, and the final independently executed tree verifies the result and order. The test also checks that invalid XML leaves the active document intact. `workspace_test` verifies that a multi-file save changes only the relevant project file, detects concurrent disk edits and include cycles, and loads and exports a 1,232-node scene. `replay_test` covers legacy logs, genuine FileLogger2 and SQLite logs, and a 1,024-node replay with 262,144 events.
+`btcpp4_test` exports an edited tree and loads it through a real `BehaviorTreeFactory`. Two subtree instances remap a shared blackboard value, and the final independently executed tree verifies the result and order. The test also checks that invalid XML leaves the active document intact. `workspace_test` verifies that a multi-file save changes only the relevant project file, detects concurrent disk edits and include cycles, and loads and exports a 1,232-node scene. The replay suite before the runtime cleanup covered legacy logs. It also exercises genuine FileLogger2 and SQLite logs, and a 1,024-node replay with 262,144 events.
 
 One Qt 6.4.2 run measured about 570 ms to load and serialize the 1,232-node scene, about 700 ms to load the large replay, 32 ms for two seeks, and 40 ms to filter by node name. These measurements reflect one GCC 13 release build under an offscreen Qt session on the development host.
 
@@ -48,3 +48,16 @@ For fresh Qt 6.4.2 release builds with BehaviorTree.CPP 4.11.1 at `365b2e49`, RE
 | Monitor disabled | `2c11858191b4bef332dd46351ea7bfb991058b39721cf7db3be0736456fcd78b` | `ev_e4990ad723f954f23b465e4bb5d452be6b7b2193ecda6b83b48f08b92c9ac227` |
 
 Both Linux x86-64 executables declare Qt 6 Widgets, SVG, GUI, XML and Core, and neither declares a Qt 5 library, Node.js or REA. Only the default build declares `libzmq.so.5`. This inspection covers direct ELF `DT_NEEDED` entries. It does not resolve transitive dependencies or observe plug-in loading. Packet, core and exported evidence files are kept outside the project source tree.
+
+## Current-runtime-only builds
+
+`git ls-remote` identified `365b2e499d34ba1220588188a7aa045158909b0f` as the public BehaviorTree.CPP `master` revision. That source reports 4.11.1. Its `groot2_protocol.h` defines protocol 2, `xml_parsing.cpp` writes the runtime major and minor version, and its FileLogger2 and SQLite logger sources define the accepted log schemas.
+
+REA `inspect_elf_dependencies` with `detail: summary` inspected the rebuilt release executables. `inspect_analysis_view` retrieved the complete `elf-dependencies` collection `needed` for each one.
+
+| Build | SHA-256 | REA evidence |
+| --- | --- | --- |
+| Default | `e603ad988119ee1f210ff94adf15589cf6e8de8da9cdf1df1245e90172477fcf` | `ev_077bd1fea8febbdfe3b3e7b3c0afa7c980fe56080dd68c409aa2b26e39594b9f` |
+| Monitor disabled | `8972a075b4c44b56ab6b04263752463567be000ffd0ba9e9a4eec60ef3643688` | `ev_7ec569e10ea51cefb0865af7e904cb324c3ec2da03c50843eaa158888baa6aa0` |
+
+Both executables declare Qt 6 and SQLite. The default executable also declares `libzmq.so.5`. No BehaviorTree.CPP shared library appears in either list. These static observations do not identify the revision of statically linked objects or prove wire compatibility. The CMake pin and the real-runtime CTest fixtures cover those checks.

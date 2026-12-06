@@ -5,7 +5,6 @@
 #include <stdexcept>
 
 #include "XML_utilities.hpp"
-#include "utils.h"
 
 RuntimeTree parseRuntimeTree(const QByteArray& xml) {
   QDomDocument document;
@@ -109,110 +108,6 @@ RuntimeTree parseRuntimeTree(const QByteArray& xml) {
 
   if (result.subtrees.empty()) {
     throw std::runtime_error("Runtime tree XML contains no BehaviorTree");
-  }
-  return result;
-}
-
-RuntimeTree parseLegacyRuntimeTree(const char* data, size_t size) {
-  if (size >= FLATBUFFERS_MAX_BUFFER_SIZE) {
-    throw std::runtime_error("Legacy tree exceeds the FlatBuffers size limit");
-  }
-  flatbuffers::Verifier verifier(reinterpret_cast<const uint8_t*>(data), size);
-  if (!Serialization::VerifyBehaviorTreeBuffer(verifier)) {
-    throw std::runtime_error(
-        "The legacy tree header failed FlatBuffers verification");
-  }
-
-  const auto* serialized = Serialization::GetBehaviorTree(data);
-  const auto* nodes = serialized->nodes();
-  const auto* models = serialized->node_models();
-  if (!nodes || nodes->size() == 0 || !models) {
-    throw std::runtime_error("The legacy log does not contain a complete tree");
-  }
-
-  for (const auto* model : *models) {
-    if (convert(model->type()) == NodeType::UNDEFINED || !model->ports()) {
-      throw std::runtime_error(
-          "The legacy log contains an incomplete node model");
-    }
-    for (const auto* port : *model->ports()) {
-      if (!port->port_name() || !port->type_info() || !port->description()) {
-        throw std::runtime_error(
-            "The legacy log contains an incomplete port model");
-      }
-    }
-  }
-
-  for (const auto* node : *nodes) {
-    if (!node->children_uid() || !node->port_remaps()) {
-      throw std::runtime_error("The legacy log contains an incomplete node");
-    }
-    if (static_cast<quint8>(node->status()) >
-        static_cast<quint8>(NodeStatus::FAILURE)) {
-      throw std::runtime_error(
-          "The legacy tree contains an unknown node status");
-    }
-    for (const auto* port : *node->port_remaps()) {
-      if (!port->port_name() || !port->remap()) {
-        throw std::runtime_error(
-            "The legacy log contains an incomplete port remapping");
-      }
-    }
-  }
-
-  auto [source, locations] = BuildTreeFromFlatbuffers(serialized);
-  if (locations.size() != nodes->size() ||
-      locations.find(serialized->root_uid()) == locations.end()) {
-    throw std::runtime_error(
-        "The legacy tree has duplicate node IDs or a missing root");
-  }
-
-  RuntimeTree result;
-  auto& subtree = result.subtrees.emplace_back();
-  subtree.name = QStringLiteral("BehaviorTree");
-  AbstractTreeNode root;
-  root.model = BuiltinNodeModels().at(QStringLiteral("Root"));
-  root.instance_name = QStringLiteral("Root");
-  auto* synthetic = subtree.tree.addNode(nullptr, std::move(root));
-
-  struct PendingNode {
-    int uid;
-    AbstractTreeNode* parent;
-    int depth;
-  };
-  std::vector<PendingNode> pending{{serialized->root_uid(), synthetic, 1}};
-  while (!pending.empty()) {
-    const auto [uid, parent, depth] = pending.back();
-    pending.pop_back();
-    const auto location = locations.find(uid);
-    if (depth > 1024 || location == locations.end() || location->second == 0 ||
-        result.nodes_by_uid.find(uid) != result.nodes_by_uid.end()) {
-      throw std::runtime_error("The legacy node hierarchy is invalid");
-    }
-
-    auto entry = std::move(*source.node(location->second));
-    entry.children_index.clear();
-    if (entry.model.registration_ID == QStringLiteral("Root")) {
-      throw std::runtime_error(
-          "The legacy tree uses the editor's reserved Root node");
-    }
-    const auto* children = nodes->Get(location->second - 1)->children_uid();
-    const auto type = entry.model.type;
-    const bool leaf = type == NodeType::ACTION || type == NodeType::CONDITION;
-    if ((leaf && children->size() != 0) ||
-        (type != NodeType::CONTROL && children->size() > 1)) {
-      throw std::runtime_error(
-          "A legacy node has too many children for its node type");
-    }
-    auto* added = subtree.tree.addNode(parent, std::move(entry));
-    result.nodes_by_uid.emplace(
-        uid, RuntimeNodeLocation{subtree.name, added->index});
-    for (auto it = children->rbegin(); it != children->rend(); ++it) {
-      pending.push_back({*it, added, depth + 1});
-    }
-  }
-  if (result.nodes_by_uid.size() != nodes->size()) {
-    throw std::runtime_error("The legacy tree contains disconnected nodes");
   }
   return result;
 }

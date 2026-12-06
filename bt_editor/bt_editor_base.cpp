@@ -146,44 +146,15 @@ NodeModel& NodeModel::operator=(const BT::TreeNodeManifest& src) {
   return *this;
 }
 
-const NodeModels& LegacyBuiltinNodeModels() {
-  static const NodeModels models = [] {
-    NodeModels result;
-    PortModel input;
-    input.direction = PortDirection::INPUT;
-    PortModel status = input;
-    status.type_name = "BT::NodeStatus";
-    for (const QString id : {QStringLiteral("BlackboardCheckBool"),
-                             QStringLiteral("BlackboardCheckDouble"),
-                             QStringLiteral("BlackboardCheckInt"),
-                             QStringLiteral("BlackboardCheckString")}) {
-      result.emplace(id, NodeModel{NodeType::DECORATOR,
-                                   id,
-                                   {{"value_A", input},
-                                    {"value_B", input},
-                                    {"return_on_mismatch", status}}});
-    }
-    PortModel repeat = input;
-    repeat.type_name = "bool";
-    repeat.default_value = "false";
-    result.emplace("ManualSelector",
-                   NodeModel{NodeType::CONTROL,
-                             "ManualSelector",
-                             {{"repeat_last_selection", repeat}}});
-    return result;
-  }();
-  return models;
-}
-
 const NodeModels& BuiltinNodeModels() {
   static NodeModels builtin_node_models = []() -> NodeModels {
     BT::BehaviorTreeFactory factory;
 
-    NodeModels out = LegacyBuiltinNodeModels();
+    NodeModels out;
     out.emplace("Root", NodeModel{NodeType::SUBTREE, "Root", {}});
     for (const auto& it : factory.manifests()) {
       const auto& model_name = it.first;
-      if (model_name == "SubTree" || model_name == "SubTreePlus") {
+      if (model_name == "SubTree") {
         continue;
       }
       const auto& bt_model = it.second;

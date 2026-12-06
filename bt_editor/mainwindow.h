@@ -64,7 +64,6 @@ class MainWindow : public QMainWindow {
  public:
   explicit MainWindow(GraphicMode initial_mode,
                       const QString& monitor_address = "",
-                      const QString& monitor_pub_port = "",
                       const QString& monitor_srv_port = "",
                       const bool monitor_autoconnect = false,
                       QWidget* parent = nullptr);
@@ -222,7 +221,6 @@ class MainWindow : public QMainWindow {
 
   struct SavedState {
     QString main_tree;
-    QString btcpp_format;
     NodeModels models;
     QString current_tab_name;
     QStringList tab_order;
@@ -264,7 +262,6 @@ class MainWindow : public QMainWindow {
   NodeModels _treenode_models;
 
   QString _main_tree;
-  QString _btcpp_format = QStringLiteral("4");
   std::shared_ptr<TreeProject> _project;
   quint64 _project_open_revision = 0;
   std::optional<EditorWorkspace> _editor_workspace;
@@ -295,11 +292,6 @@ class MainWindow : public QMainWindow {
   SidepanelMonitor* _monitor_widget;
   bool _close_after_monitor_disconnect = false;
 #endif
-
-  QString _monitor_address;
-  QString _monitor_publisher_port;
-  QString _monitor_server_port;
-  bool _monitor_autoconnect;
 
   MainWindow::SavedState saveCurrentState();
   void clearUndoStacks();

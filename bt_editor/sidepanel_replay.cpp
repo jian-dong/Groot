@@ -424,8 +424,8 @@ void SidepanelReplay::on_LoadLog() {
           .toString();
   const auto path =
       QFileDialog::getOpenFileName(this, tr("Open execution log"), directory,
-                                   tr("Execution logs (*.btlog *.fbl *.btdb "
-                                      "*.db3);;Binary logs (*.btlog *.fbl);;"
+                                   tr("Execution logs (*.btlog *.btdb "
+                                      "*.db3);;Binary logs (*.btlog);;"
                                       "SQLite logs (*.btdb *.db3)"));
   if (!path.isEmpty()) {
     loadLogFileAsync(path, std::nullopt);

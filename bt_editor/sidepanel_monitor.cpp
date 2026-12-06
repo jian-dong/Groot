@@ -12,13 +12,10 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
-#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
-#include <QVersionNumber>
-#include <QtEndian>
 #include <algorithm>
 #include <bitset>
 #include <stdexcept>
@@ -29,7 +26,6 @@
 
 namespace {
 constexpr int TimerPeriodMs = 20;
-constexpr uint8_t FirstGroot2Protocol = 1;
 constexpr int RequestTimeoutMs = 1000;
 constexpr int DisconnectTimeoutMs = 3000;
 constexpr int StatusPeriodMs = 80;
@@ -144,7 +140,6 @@ QString endpoint(QString host, unsigned port) {
 }  // namespace
 
 SidepanelMonitor::SidepanelMonitor(QWidget* parent, const QString& address,
-                                   const QString& publisher_port,
                                    const QString& server_port)
     : QFrame(parent),
       ui(std::make_unique<Ui::SidepanelMonitor>()),
@@ -153,20 +148,14 @@ SidepanelMonitor::SidepanelMonitor(QWidget* parent, const QString& address,
   if (!address.isEmpty()) {
     ui->lineEdit_address->setText(address);
   }
-  if (!publisher_port.isEmpty()) {
-    ui->lineEdit_publisher->setText(publisher_port);
-  }
   if (!server_port.isEmpty()) {
     ui->lineEdit_server->setText(server_port);
   }
-  ui->lineEdit_publisher->setValidator(new QIntValidator(1, 65535, this));
   ui->lineEdit_server->setValidator(new QIntValidator(1, 65535, this));
   ui->labelCount->setWordWrap(true);
   ui->labelCount->setTextFormat(Qt::PlainText);
   setupMonitorControls();
 
-  // A user supplying the old separate publisher port is using the legacy CLI.
-  _protocol->setCurrentIndex(publisher_port.isEmpty() ? 0 : 1);
   updateControls();
 
   _timer = new QTimer(this);
@@ -182,13 +171,6 @@ SidepanelMonitor::~SidepanelMonitor() {
 }
 
 void SidepanelMonitor::setupMonitorControls() {
-  _protocol = new QComboBox(this);
-  _protocol->setObjectName("monitorProtocol");
-  _protocol->addItems({tr("BehaviorTree.CPP 4"), tr("BehaviorTree.CPP 3")});
-  ui->formLayout->insertRow(0, tr("Protocol"), _protocol);
-  connect(_protocol, qOverload<int>(&QComboBox::currentIndexChanged), this,
-          &SidepanelMonitor::updateControls);
-
   _record_button = new QPushButton(tr("Start recording…"), this);
   _record_button->setObjectName("monitorRecord");
   ui->verticalLayout->insertWidget(2, _record_button);
@@ -239,14 +221,6 @@ void SidepanelMonitor::setupMonitorControls() {
   connect(_autozoom_breakpoint, &QCheckBox::toggled, this, [](bool checked) {
     QSettings().setValue("Monitor/autoZoomOnBreakpoint", checked);
   });
-  _allow_unversioned_post_hooks =
-      new QCheckBox(tr("Executor supports after-tick hooks"), debug);
-  _allow_unversioned_post_hooks->setToolTip(
-      tr("Enable for BehaviorTree.CPP 4.10 or later when the executor omits "
-         "its version."));
-  form->addRow(_allow_unversioned_post_hooks);
-  connect(_allow_unversioned_post_hooks, &QCheckBox::toggled, this,
-          &SidepanelMonitor::updateHookPhases);
   debug_layout->addLayout(form);
 
   auto* hook_buttons = new QHBoxLayout;
@@ -364,44 +338,15 @@ void SidepanelMonitor::setupMonitorControls() {
 
 void SidepanelMonitor::updateControls() {
   const bool idle = _state == State::Disconnected;
-  const bool v4 = _protocol->currentIndex() == 0;
-  ui->label_publisher->setVisible(!v4);
-  ui->lineEdit_publisher->setVisible(!v4);
   ui->lineEdit_address->setEnabled(idle);
   ui->lineEdit_server->setEnabled(idle);
-  ui->lineEdit_publisher->setEnabled(idle);
-  _protocol->setEnabled(idle);
-  const bool active = _state == State::Connected && !_legacy;
-  _tools->setVisible(v4);
+  const bool active = _state == State::Connected;
   _tools->setEnabled(active);
-  _record_button->setVisible(v4);
-  _record_button->setToolTip(
-      _recording_supported
-          ? QString{}
-          : tr("This executor does not expose live recording."));
-  _record_button->setEnabled(
-      active && _recording_supported &&
-      (_recording == Recording::Inactive || _recording == Recording::Active));
+  _record_button->setEnabled(active && (_recording == Recording::Inactive ||
+                                        _recording == Recording::Active));
   _record_button->setText(_recording == Recording::Inactive
                               ? tr("Start recording…")
                               : tr("Stop recording"));
-  updateHookPhases();
-}
-
-void SidepanelMonitor::updateHookPhases() {
-  const auto version = QVersionNumber::fromString(_tree.library_version);
-  const bool version_unknown = _state == State::Connected &&
-                               _protocol_id == kProtocolID && version.isNull();
-  _allow_unversioned_post_hooks->setVisible(version_unknown);
-  const bool supported =
-      version >= QVersionNumber(4, 10) ||
-      (version_unknown && _allow_unversioned_post_hooks->isChecked());
-  auto* post_tick =
-      qobject_cast<QStandardItemModel*>(_position->model())->item(1);
-  post_tick->setEnabled(supported);
-  if (!supported && _position->currentIndex() == 1) {
-    _position->setCurrentIndex(0);
-  }
 }
 
 void SidepanelMonitor::set_load_tree_timeout_ms(int timeout_ms) {
@@ -419,19 +364,10 @@ void SidepanelMonitor::on_Connect() {
   };
   const auto host = field(ui->lineEdit_address);
   bool server_ok = false;
-  bool publisher_ok = false;
   const auto server = field(ui->lineEdit_server).toUInt(&server_ok);
-  auto publisher = field(ui->lineEdit_publisher).toUInt(&publisher_ok);
-  _legacy = _protocol->currentIndex() == 1;
-  if (!_legacy) {
-    publisher_ok = server < 65535;
-    publisher = server + 1;
-  }
-  if (!server_ok || !publisher_ok || server == 0 || server >= 65536 ||
-      publisher == 0 || publisher >= 65536 || publisher == server ||
-      host.contains('/') || host.contains(QChar::Null)) {
-    _info->setText(
-        tr("Enter a host and valid, distinct server and publisher ports."));
+  if (!server_ok || server == 0 || server >= 65535 || host.contains('/') ||
+      host.contains(QChar::Null)) {
+    _info->setText(tr("Enter a host and a server port between 1 and 65534."));
     return;
   }
   try {
@@ -444,16 +380,11 @@ void SidepanelMonitor::on_Connect() {
     }
     _request.set(zmq::sockopt::immediate, 1);
     _subscriber.set(zmq::sockopt::subscribe, "");
-    _subscriber.connect(endpoint(host, publisher).toStdString());
+    _subscriber.connect(endpoint(host, server + 1).toStdString());
     _request.connect(endpoint(host, server).toStdString());
 
     _state = State::Connecting;
     _clock.start();
-    // The first protocol is understood by early executors, while later
-    // publishers put their supported version in every reply header.
-    _protocol_id = FirstGroot2Protocol;
-    _recording_supported = true;
-    _allow_unversioned_post_hooks->setChecked(false);
     _last_status = -StatusPeriodMs;
     _last_hooks = -HooksPeriodMs;
     _last_blackboard = -BlackboardPeriodMs;
@@ -461,11 +392,7 @@ void SidepanelMonitor::on_Connect() {
     ui->labelCount->setText(
         tr("Connecting to %1…").arg(endpoint(host, server)));
     enqueue(FULLTREE, {}, [this](const QByteArray& content) {
-      if (_legacy) {
-        loadLegacyTree(content);
-      } else {
-        loadTree(content);
-      }
+      loadTree(content);
       _state = State::Connected;
       ui->labelCount->setText(tr("Connected"));
       updateControls();
@@ -489,7 +416,7 @@ void SidepanelMonitor::disconnectGracefully() {
   if (_state == State::Disconnected || _state == State::Disconnecting) {
     return;
   }
-  if (_state == State::Connecting || _legacy) {
+  if (_state == State::Connecting) {
     closeConnection({});
     return;
   }
@@ -576,7 +503,7 @@ void SidepanelMonitor::schedulePoll() {
     } else {
       closeConnection({});
     }
-  } else if (_state == State::Connected && !_legacy) {
+  } else if (_state == State::Connected) {
     if (_recording == Recording::Active &&
         now - _last_transitions >= TransitionsPeriodMs) {
       _last_transitions = now;
@@ -613,19 +540,15 @@ void SidepanelMonitor::processRequest() {
         _clock.elapsed() + (_state == State::Connecting ? _load_tree_timeout_ms
                                                         : RequestTimeoutMs);
     _sent = false;
-    if (!_legacy) {
-      RequestHeader header;
-      header.type = _pending->type;
-      header.protocol = _protocol_id;
-      header.unique_id = ++_next_request_id;
-      _request_header = QByteArray::fromStdString(SerializeHeader(header));
-    }
+    RequestHeader header;
+    header.type = _pending->type;
+    header.unique_id = ++_next_request_id;
+    _request_header = QByteArray::fromStdString(SerializeHeader(header));
   }
   if (!_sent) {
     const bool has_body = !_pending->payload.isNull();
-    auto first = _legacy ? zmq::const_buffer(nullptr, 0)
-                         : zmq::buffer(_request_header.constData(),
-                                       _request_header.size());
+    const auto first =
+        zmq::buffer(_request_header.constData(), _request_header.size());
     auto flags = zmq::send_flags::dontwait;
     if (has_body) {
       flags = flags | zmq::send_flags::sndmore;
@@ -650,23 +573,10 @@ void SidepanelMonitor::processRequest() {
   _pending.reset();
   auto& header = frames->front();
 
-  if (_legacy) {
-    if (frames->size() != 1) {
-      throw std::runtime_error("Incorrect reply for BehaviorTree.CPP 3");
-    }
-    request.on_reply(header);
-    return;
-  }
-
   if (header == "error" && frames->size() == 2) {
     auto message = QString::fromUtf8(frames->back());
     if (request.type == FULLTREE || request.type == STATUS) {
       throw std::runtime_error(message.toStdString());
-    }
-    if (request.type == TOGGLE_RECORDING &&
-        message == QStringLiteral("Request not recognized")) {
-      _recording_supported = false;
-      message = tr("This executor does not expose live recording.");
     }
     if (request.type == TOGGLE_RECORDING ||
         (request.type == GET_TRANSITIONS &&
@@ -689,13 +599,8 @@ void SidepanelMonitor::processRequest() {
   }
 
   const auto reply_protocol = static_cast<uint8_t>(header.front());
-  if (_state == State::Connecting && (reply_protocol == FirstGroot2Protocol ||
-                                      reply_protocol == kProtocolID)) {
-    _protocol_id = reply_protocol;
-    _recording_supported = reply_protocol != FirstGroot2Protocol;
-  }
-  if (reply_protocol != _protocol_id) {
-    throw std::runtime_error("Executor changed the monitor protocol version");
+  if (reply_protocol != kProtocolID) {
+    throw std::runtime_error("Unsupported Groot2 publisher protocol version");
   }
   const auto tree_id = header.mid(RequestHeader::size());
   if (!_tree_id.isEmpty() && tree_id != _tree_id) {
@@ -709,23 +614,21 @@ void SidepanelMonitor::processRequest() {
 }
 
 void SidepanelMonitor::loadTree(const QByteArray& payload) {
-  _tree = parseRuntimeTree(payload);
+  auto tree = parseRuntimeTree(payload);
+  // The publisher reports the runtime's major and minor version in XML.
+  const auto expected =
+      QString::fromLatin1(BT::LibraryVersionString()).section('.', 0, 1);
+  if (tree.library_version != expected) {
+    throw std::runtime_error(tr("Expected BehaviorTree.CPP %1 publisher. "
+                                "The executor reports %2.")
+                                 .arg(expected, tree.library_version.isEmpty()
+                                                    ? tr("no version")
+                                                    : tree.library_version)
+                                 .toStdString());
+  }
+  _tree = std::move(tree);
   _tree_xml = payload;
   displayTree();
-}
-
-void SidepanelMonitor::loadLegacyTree(const QByteArray& payload) {
-  _tree = parseLegacyRuntimeTree(payload.constData(), payload.size());
-  displayTree();
-
-  const auto& tree = _tree.subtrees.front().tree;
-  std::vector<std::pair<int, int>> initial;
-  initial.reserve(_tree.nodes_by_uid.size());
-  for (const auto& [uid, location] : _tree.nodes_by_uid) {
-    initial.emplace_back(uid,
-                         static_cast<int>(tree.node(location.index)->status));
-  }
-  publishStatuses(initial);
 }
 
 void SidepanelMonitor::displayTree() {
@@ -754,19 +657,17 @@ void SidepanelMonitor::displayTree() {
     emit loadBehaviorTree(subtree.tree, subtree.name);
   }
 
-  if (!_legacy) {
-    for (const auto& [uid, location] : _tree.nodes_by_uid) {
-      const auto* node = by_name.at(location.tree)->node(location.index);
-      _node_labels.emplace(
-          uid,
-          tr("%1 / %2 [%3]").arg(location.tree, node->instance_name).arg(uid));
-    }
-    for (const auto& [uid, label] : _node_labels) {
-      _node->addItem(label, uid);
-    }
-    _node->setCurrentIndex(-1);
-    emit focusRuntimeNode(_tree.subtrees.front().name, 1);
+  for (const auto& [uid, location] : _tree.nodes_by_uid) {
+    const auto* node = by_name.at(location.tree)->node(location.index);
+    _node_labels.emplace(
+        uid,
+        tr("%1 / %2 [%3]").arg(location.tree, node->instance_name).arg(uid));
   }
+  for (const auto& [uid, label] : _node_labels) {
+    _node->addItem(label, uid);
+  }
+  _node->setCurrentIndex(-1);
+  emit focusRuntimeNode(_tree.subtrees.front().name, 1);
 }
 
 void SidepanelMonitor::receivePublisher() {
@@ -775,27 +676,17 @@ void SidepanelMonitor::receivePublisher() {
     if (!parts) {
       return;
     }
-    if (_legacy) {
-      if (parts->size() != 1) {
-        throw std::runtime_error("Unexpected legacy status message");
-      }
-      receiveLegacyStatus(parts->front());
-    } else {
-      const auto& header = parts->front();
-      if (parts->size() != 2 ||
-          header.size() != static_cast<int>(RequestHeader::size()) ||
-          header[1] != BREAKPOINT_REACHED) {
-        continue;
-      }
-      const auto protocol = static_cast<uint8_t>(header[0]);
-      if (protocol != FirstGroot2Protocol && protocol != kProtocolID) {
-        continue;
-      }
-      bool valid_uid = false;
-      const auto uid = parts->back().toUShort(&valid_uid);
-      if (valid_uid) {
-        hitHook(uid);
-      }
+    const auto& header = parts->front();
+    if (parts->size() != 2 ||
+        header.size() != static_cast<int>(RequestHeader::size()) ||
+        static_cast<uint8_t>(header[0]) != kProtocolID ||
+        header[1] != BREAKPOINT_REACHED) {
+      continue;
+    }
+    bool valid_uid = false;
+    const auto uid = parts->back().toUShort(&valid_uid);
+    if (valid_uid) {
+      hitHook(uid);
     }
   }
 }
@@ -827,49 +718,6 @@ void SidepanelMonitor::receiveStatus(const QByteArray& payload) {
   publishStatuses(statuses);
 }
 
-void SidepanelMonitor::receiveLegacyStatus(const QByteArray& payload) {
-  if (payload.size() < 8) {
-    throw std::runtime_error("Truncated legacy status message");
-  }
-  const char* data = payload.constData();
-  const auto header_size = qFromLittleEndian<uint32_t>(data);
-  if (header_size % 3 != 0 ||
-      header_size > static_cast<uint32_t>(payload.size() - 8)) {
-    throw std::runtime_error("Invalid legacy status snapshot");
-  }
-  const auto count = qFromLittleEndian<uint32_t>(data + header_size + 4);
-  if (uint64_t(header_size) + 8 + uint64_t(count) * 12 !=
-      static_cast<uint64_t>(payload.size())) {
-    throw std::runtime_error("Invalid legacy transition count");
-  }
-
-  std::vector<std::pair<int, int>> statuses;
-  statuses.reserve(header_size / 3 + count);
-  for (uint32_t offset = 4; offset < header_size + 4; offset += 3) {
-    const auto uid = qFromLittleEndian<uint16_t>(data + offset);
-    const auto status =
-        convert(static_cast<Serialization::NodeStatus>(data[offset + 2]));
-    statuses.emplace_back(uid, static_cast<int>(status));
-  }
-  for (uint32_t i = 0; i < count; ++i) {
-    const auto offset = header_size + 8 + i * 12;
-    const auto uid = qFromLittleEndian<uint16_t>(data + offset + 8);
-    const auto status =
-        convert(static_cast<Serialization::NodeStatus>(data[offset + 11]));
-    statuses.emplace_back(uid, static_cast<int>(status));
-  }
-  if (std::any_of(statuses.begin(), statuses.end(), [this](const auto& status) {
-        return _tree.nodes_by_uid.count(status.first) == 0;
-      })) {
-    if (!_pending && _queue.empty()) {
-      enqueue(FULLTREE, {},
-              [this](const QByteArray& payload) { loadLegacyTree(payload); });
-    }
-    return;
-  }
-  publishStatuses(statuses);
-}
-
 void SidepanelMonitor::publishStatuses(
     const std::vector<std::pair<int, int>>& statuses) {
   std::map<QString, std::vector<std::pair<int, NodeStatus>>> updates;
@@ -878,7 +726,7 @@ void SidepanelMonitor::publishStatuses(
     const auto& location = _tree.nodes_by_uid.at(uid);
     const auto old = _wire_status.find(uid);
     if (old == _wire_status.end() || old->second != status) {
-      if (!_legacy && old != _wire_status.end()) {
+      if (old != _wire_status.end()) {
         changes.emplace_back(uid, status);
       }
       _wire_status.insert_or_assign(uid, status);
@@ -1168,14 +1016,6 @@ void SidepanelMonitor::applyHook() {
         tr("Resume the paused breakpoint before changing its hook."));
     return;
   }
-  const auto* phase =
-      qobject_cast<QStandardItemModel*>(_position->model())->item(position);
-  if (!phase->isEnabled()) {
-    _info->setText(
-        tr("The executor's version does not confirm support for this hook "
-           "phase."));
-    return;
-  }
   const int mode = _mode->currentIndex();
   const auto desired = _result->currentData().toString();
   if (mode == static_cast<int>(Hook::Mode::REPLACE) && desired == "SKIPPED") {
@@ -1249,7 +1089,7 @@ void SidepanelMonitor::saveHookConfiguration() {
   dialog.setAcceptMode(QFileDialog::AcceptSave);
   dialog.setDefaultSuffix("bthooks");
   if (dialog.exec() != QDialog::Accepted || _state != State::Connected ||
-      _legacy || _tree_id != session) {
+      _tree_id != session) {
     return;
   }
   const auto path = dialog.selectedFiles().value(0);
@@ -1306,8 +1146,7 @@ void SidepanelMonitor::loadHookConfiguration() {
   const auto path = QFileDialog::getOpenFileName(
       this, tr("Load hook configuration"), {},
       tr("Workbench hooks (*.bthooks);;JSON files (*.json)"));
-  if (path.isEmpty() || _state != State::Connected || _legacy ||
-      _tree_id != session) {
+  if (path.isEmpty() || _state != State::Connected || _tree_id != session) {
     return;
   }
   QFile file(path);
@@ -1362,14 +1201,6 @@ void SidepanelMonitor::loadHookConfiguration() {
     if (node == resolved_nodes.end() || position < 0 || position > 1 ||
         !validHookOptions(hook)) {
       _info->setText(tr("The configuration contains an invalid node or hook."));
-      return;
-    }
-    if (!qobject_cast<QStandardItemModel*>(_position->model())
-             ->item(position)
-             ->isEnabled()) {
-      _info->setText(
-          tr("The executor's version does not confirm support for a saved hook "
-             "phase."));
       return;
     }
     const HookKey key{node->second, position};
@@ -1480,8 +1311,7 @@ void SidepanelMonitor::toggleRecording() {
     stopRecording();
     return;
   }
-  if (_state != State::Connected || _legacy ||
-      _recording != Recording::Inactive) {
+  if (_state != State::Connected || _recording != Recording::Inactive) {
     return;
   }
   auto file = QFileDialog::getSaveFileName(

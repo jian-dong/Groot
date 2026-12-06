@@ -371,13 +371,14 @@ void MainWindow::showXmlPreferences() {
   dialog.setWindowTitle(tr("XML Preferences"));
   auto* layout = new QVBoxLayout(&dialog);
   QSettings settings;
-  auto* legacy =
+  auto* explicit_tags =
       new QCheckBox(tr("Write custom node IDs using explicit tags"), &dialog);
-  legacy->setObjectName("legacyXmlTagsPreference");
-  legacy->setToolTip(
+  explicit_tags->setObjectName("explicitXmlTagsPreference");
+  explicit_tags->setToolTip(
       tr("For example, write <Action ID=\"ReadSensor\"/>. "
          "The document keeps its BehaviorTree.CPP version."));
-  legacy->setChecked(settings.value("Editor/explicitXmlTags", false).toBool());
+  explicit_tags->setChecked(
+      settings.value("Editor/explicitXmlTags", false).toBool());
   auto* omitEmpty = new QCheckBox(tr("Omit empty port values"), &dialog);
   omitEmpty->setObjectName("omitEmptyPortsPreference");
   omitEmpty->setToolTip(
@@ -389,7 +390,7 @@ void MainWindow::showXmlPreferences() {
       new QCheckBox(tr("Validate port names and values"), &dialog);
   validatePorts->setObjectName("validatePortsPreference");
   validatePorts->setChecked(_validate_ports);
-  layout->addWidget(legacy);
+  layout->addWidget(explicit_tags);
   layout->addWidget(omitEmpty);
   layout->addWidget(validatePorts);
   auto* buttons = new QDialogButtonBox(
@@ -398,7 +399,7 @@ void MainWindow::showXmlPreferences() {
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   layout->addWidget(buttons);
   if (dialog.exec() == QDialog::Accepted) {
-    settings.setValue("Editor/explicitXmlTags", legacy->isChecked());
+    settings.setValue("Editor/explicitXmlTags", explicit_tags->isChecked());
     settings.setValue("Editor/omitEmptyPorts", omitEmpty->isChecked());
     settings.setValue("Editor/validatePorts", validatePorts->isChecked());
     _validate_ports = validatePorts->isChecked();
@@ -816,16 +817,8 @@ bool MainWindow::validateForSave(QString* error, const QString& file) const {
     }
   }
   try {
-    if (_btcpp_format == "4") {
-      VerifyXml4(document, _treenode_models, false, _validate_ports,
-                 file.isEmpty());
-    } else if (file.isEmpty()) {
-      const auto diagnostics = AnalyzeSubtreeReferences(document);
-      if (!diagnostics.isEmpty()) {
-        *error = diagnostics.cbegin().value().join('\n');
-        return false;
-      }
-    }
+    VerifyXml4(document, _treenode_models, false, _validate_ports,
+               file.isEmpty());
   } catch (const std::exception& exception) {
     *error = QString::fromUtf8(exception.what());
     return false;

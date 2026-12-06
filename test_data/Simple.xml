@@ -1,4 +1,4 @@
-<root main_tree_to_execute="DoorClosed">
+<root BTCPP_format="4" main_tree_to_execute="DoorClosed">
     <!--  //////////  -->
     <BehaviorTree ID="DoorClosed">
         <Sequence name="door_closed_sequence">

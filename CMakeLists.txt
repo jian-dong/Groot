@@ -20,7 +20,7 @@ if(GROOT_ENABLE_MONITOR)
     find_package(cppzmq REQUIRED)
 endif()
 
-set(GROOT_BTCPP_SOURCE_DIR "" CACHE PATH "Path to a BehaviorTree.CPP 4.x source checkout")
+set(GROOT_BTCPP_SOURCE_DIR "" CACHE PATH "Local source checkout of the pinned BehaviorTree.CPP revision")
 function(add_behavior_tree_dependency)
     set(BUILD_TESTING OFF)
     set(BTCPP_BUILD_TOOLS OFF)
@@ -28,7 +28,7 @@ function(add_behavior_tree_dependency)
     set(BTCPP_SHARED_LIBS OFF)
     set(BTCPP_GROOT_INTERFACE ${GROOT_ENABLE_MONITOR})
     set(BTCPP_SQLITE_LOGGING ON)
-    set(USE_V3_COMPATIBLE_NAMES ON)
+    set(USE_V3_COMPATIBLE_NAMES OFF)
     set(USE_VENDORED_CPPZMQ OFF)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTOUIC OFF)
@@ -45,16 +45,13 @@ function(add_behavior_tree_dependency)
         set(source_dir "${btcpp_SOURCE_DIR}")
     endif()
     add_subdirectory("${source_dir}" "${CMAKE_BINARY_DIR}/btcpp" EXCLUDE_FROM_ALL)
+    get_directory_property(btcpp_version DIRECTORY "${source_dir}" DEFINITION PROJECT_VERSION)
+    if(NOT btcpp_version STREQUAL "4.11.1")
+        message(FATAL_ERROR "Workbench requires BehaviorTree.CPP 4.11.1. Found '${btcpp_version}'.")
+    endif()
     set(workbench_btcpp_source "${source_dir}" PARENT_SCOPE)
 endfunction()
 add_behavior_tree_dependency()
-
-# The v3 headers are only used to read the legacy FlatBuffers wire format.
-# The executable and its tests link to a single BehaviorTree.CPP library (4.x).
-set(legacy_btcpp_include "${CMAKE_CURRENT_SOURCE_DIR}/depend/BehaviorTree.CPP/include")
-if(NOT EXISTS "${legacy_btcpp_include}/behaviortree_cpp_v3/flatbuffers/BT_logger_generated.h")
-    message(FATAL_ERROR "Initialize the legacy schema submodule with git submodule update --init.")
-endif()
 
 add_subdirectory(QtNodeEditor)
 
@@ -78,7 +75,6 @@ add_library(behavior_tree_editor STATIC
     bt_editor/XML_utilities.cpp
 )
 target_include_directories(behavior_tree_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(behavior_tree_editor SYSTEM PUBLIC "${legacy_btcpp_include}")
 target_link_libraries(behavior_tree_editor PUBLIC QtNodeEditor BT::behaviortree_cpp)
 target_link_libraries(behavior_tree_editor PRIVATE SQLite::SQLite3 Qt6::Concurrent)
 if(GROOT_ENABLE_MONITOR)
@@ -107,14 +103,12 @@ install(FILES bt_editor/resources/svg/workbench.svg
     RENAME bt-workbench.svg)
 install(FILES QtNodeEditor/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses
     RENAME QtNodeEditor-BSD-3-Clause.txt)
-install(FILES "${legacy_btcpp_include}/behaviortree_cpp_v3/flatbuffers/LICENSE.txt"
-    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME FlatBuffers-Apache-2.0.txt)
+install(FILES licenses/FlatBuffers-Apache-2.0.txt
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses)
 install(FILES LICENSE README.md ARCHITECTURE.md ROADMAP.md THIRD_PARTY_NOTICES.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
     FILES_MATCHING PATTERN "*.md")
-install(FILES depend/BehaviorTree.CPP/LICENSE
-    DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME BehaviorTree.CPP-v3-MIT.txt)
 install(FILES "${workbench_btcpp_source}/LICENSE"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses RENAME BehaviorTree.CPP-MIT.txt)
 install(FILES "${workbench_btcpp_source}/3rdparty/tinyxml2/LICENSE.txt"

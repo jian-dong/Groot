@@ -1,27 +1,27 @@
 <?xml version="1.0"?>
-<root main_tree_to_execute="MainTree">
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
     <!-- ////////// -->
     <BehaviorTree ID="DoorClosed">
         <Sequence name="door_closed_sequence">
             <Inverter>
-                <Condition ID="IsDoorOpen"/>
+                <IsDoorOpen/>
             </Inverter>
             <RetryUntilSuccessful num_attempts="4">
-                <Action ID="OpenDoor"/>
+                <OpenDoor/>
             </RetryUntilSuccessful>
-            <Action ID="PassThroughDoor"/>
-            <Action ID="CloseDoor"/>
+            <PassThroughDoor/>
+            <CloseDoor/>
         </Sequence>
     </BehaviorTree>
     <!-- ////////// -->
     <BehaviorTree ID="MainTree">
         <Fallback name="root_Fallback">
             <Sequence name="door_open_sequence">
-                <Condition ID="IsDoorOpen"/>
-                <Action ID="PassThroughDoor"/>
+                <IsDoorOpen/>
+                <PassThroughDoor/>
             </Sequence>
             <SubTree ID="DoorClosed"/>
-            <Action ID="PassThroughWindow"/>
+            <PassThroughWindow/>
         </Fallback>
     </BehaviorTree>
     <!-- ////////// -->

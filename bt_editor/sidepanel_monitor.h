@@ -36,7 +36,6 @@ class SidepanelMonitor : public QFrame {
 
   explicit SidepanelMonitor(QWidget* parent = nullptr,
                             const QString& address = {},
-                            const QString& publisher_port = {},
                             const QString& server_port = {});
   ~SidepanelMonitor() override;
 
@@ -74,7 +73,6 @@ class SidepanelMonitor : public QFrame {
 
   void setupMonitorControls();
   void updateControls();
-  void updateHookPhases();
   void tick();
   void receivePublisher();
   void processRequest();
@@ -84,10 +82,8 @@ class SidepanelMonitor : public QFrame {
   void closeConnection(const QString& message);
 
   void loadTree(const QByteArray& payload);
-  void loadLegacyTree(const QByteArray& payload);
   void displayTree();
   void receiveStatus(const QByteArray& payload);
-  void receiveLegacyStatus(const QByteArray& payload);
   void publishStatuses(const std::vector<std::pair<int, int>>& statuses);
 
   void refreshBlackboard();
@@ -115,7 +111,6 @@ class SidepanelMonitor : public QFrame {
   void finishRecording(const QString& message = {});
 
   std::unique_ptr<Ui::SidepanelMonitor> ui;
-  QComboBox* _protocol = nullptr;
   QTabWidget* _tools = nullptr;
   QComboBox* _board = nullptr;
   QTreeWidget* _values = nullptr;
@@ -126,7 +121,6 @@ class SidepanelMonitor : public QFrame {
   QComboBox* _result = nullptr;
   QCheckBox* _once = nullptr;
   QCheckBox* _autozoom_breakpoint = nullptr;
-  QCheckBox* _allow_unversioned_post_hooks = nullptr;
   QTreeWidget* _hooks = nullptr;
   QPushButton* _resume = nullptr;
   QPushButton* _resume_success = nullptr;
@@ -139,7 +133,6 @@ class SidepanelMonitor : public QFrame {
   zmq::socket_t _request;
   zmq::socket_t _subscriber;
   State _state = State::Disconnected;
-  bool _legacy = false;
   int _load_tree_timeout_ms = 1000;
   int _messages = 0;
   QElapsedTimer _clock;
@@ -150,7 +143,6 @@ class SidepanelMonitor : public QFrame {
   qint64 _request_deadline = 0;
   qint64 _disconnect_deadline = 0;
   uint32_t _next_request_id = 0;
-  uint8_t _protocol_id = BT::Monitor::kProtocolID;
   QByteArray _request_header;
   QByteArray _tree_id;
   QByteArray _tree_xml;
@@ -171,7 +163,6 @@ class SidepanelMonitor : public QFrame {
   Recording _recording = Recording::Inactive;
   std::unique_ptr<QSaveFile> _record_file;
   bool _record_buffer_full = false;
-  bool _recording_supported = true;
   qint64 _record_count = 0;
 };
 

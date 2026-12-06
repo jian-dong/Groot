@@ -63,10 +63,8 @@ namespace {
 constexpr char FileMagic[] = "BTCPP4-FileLogger2";
 constexpr int MagicBytes = sizeof(FileMagic) - 1;
 constexpr int ProtocolVersion = 1;
-constexpr int LegacyTransitionBytes = 12;
-
-NodeStatus decodeStatus(quint8 value, quint8 greatest) {
-  if (value > greatest) {
+NodeStatus decodeStatus(quint8 value) {
+  if (value > static_cast<quint8>(NodeStatus::SKIPPED)) {
     throw std::runtime_error("The log contains an unknown node status");
   }
   return static_cast<NodeStatus>(value);
@@ -100,16 +98,14 @@ std::unordered_map<int, int> adoptTree(Log& log, RuntimeTree tree) {
   return nodeByUid;
 }
 
-void indexTransitions(Log& log, bool inferPreviousStatus) {
+void indexTransitions(Log& log) {
   for (int row = 0; row < static_cast<int>(log.transitions.size()); ++row) {
     auto& transition = log.transitions[row];
     auto& node = log.nodes[transition.node];
-    if (inferPreviousStatus) {
-      transition.previous =
-          node.transitionRows.empty()
-              ? node.initialStatus
-              : log.transitions[node.transitionRows.back()].status;
-    }
+    transition.previous =
+        node.transitionRows.empty()
+            ? node.initialStatus
+            : log.transitions[node.transitionRows.back()].status;
     node.transitionRows.push_back(row);
   }
 }
@@ -192,86 +188,50 @@ Log read(const QByteArray& content) {
   constexpr int LengthBytes = sizeof(qint32);
   constexpr int TimeBytes = sizeof(qint64);
   constexpr int V4LengthOffset = MagicBytes + 1;
-  const bool version4 = content.startsWith(FileMagic);
   const char* data = content.constData();
-  qsizetype offset = 0;
-  const int transitionBytes =
-      version4 ? V4TransitionBytes : LegacyTransitionBytes;
-  std::unordered_map<int, int> nodesByUid;
-
-  if (version4) {
-    if (size < V4LengthOffset + LengthBytes + TimeBytes) {
-      throw std::runtime_error("The .btlog header is truncated");
-    }
-    if (data[MagicBytes] != ProtocolVersion) {
-      throw std::runtime_error("This .btlog protocol version is unsupported");
-    }
-    const qint32 xmlSize = qFromLittleEndian<qint32>(data + V4LengthOffset);
-    const auto xmlStart = V4LengthOffset + LengthBytes;
-    if (xmlSize <= 0 || xmlSize > size - xmlStart - TimeBytes) {
-      throw std::runtime_error(
-          "The .btlog XML length does not match the file size");
-    }
-    nodesByUid = adoptTree(log, parseRuntimeTree(QByteArray::fromRawData(
-                                    data + xmlStart, xmlSize)));
-    offset = static_cast<qsizetype>(xmlStart) + xmlSize;
-    log.epochUsec = qFromLittleEndian<qint64>(data + offset);
-    offset += TimeBytes;
-  } else {
-    if (size < LengthBytes) {
-      throw std::runtime_error("The log is empty or truncated");
-    }
-    const quint32 headerSize = qFromLittleEndian<quint32>(data);
-    if (headerSize == 0 || headerSize >= std::numeric_limits<qint32>::max() ||
-        headerSize > static_cast<quint64>(size - LengthBytes)) {
-      throw std::runtime_error(
-          "The legacy tree header length does not match the file size");
-    }
-    nodesByUid =
-        adoptTree(log, parseLegacyRuntimeTree(data + LengthBytes, headerSize));
-    offset = LengthBytes + static_cast<qsizetype>(headerSize);
+  if (!content.startsWith(FileMagic)) {
+    throw std::runtime_error("Expected a BehaviorTree.CPP FileLogger2 .btlog");
   }
+  if (size < V4LengthOffset + LengthBytes + TimeBytes) {
+    throw std::runtime_error("The .btlog header is truncated");
+  }
+  if (data[MagicBytes] != ProtocolVersion) {
+    throw std::runtime_error("This .btlog protocol version is unsupported");
+  }
+  const qint32 xmlSize = qFromLittleEndian<qint32>(data + V4LengthOffset);
+  const auto xmlStart = V4LengthOffset + LengthBytes;
+  if (xmlSize <= 0 || xmlSize > size - xmlStart - TimeBytes) {
+    throw std::runtime_error(
+        "The .btlog XML length does not match the file size");
+  }
+  const auto nodesByUid = adoptTree(
+      log, parseRuntimeTree(QByteArray::fromRawData(data + xmlStart, xmlSize)));
+  qsizetype offset = static_cast<qsizetype>(xmlStart) + xmlSize;
+  log.epochUsec = qFromLittleEndian<qint64>(data + offset);
+  offset += TimeBytes;
 
-  if ((size - offset) % transitionBytes != 0) {
+  if ((size - offset) % V4TransitionBytes != 0) {
     throw std::runtime_error("The log ends with an incomplete transition");
   }
-  const auto transitionCount = (size - offset) / transitionBytes;
+  const auto transitionCount = (size - offset) / V4TransitionBytes;
   if (transitionCount > std::numeric_limits<int>::max()) {
     throw std::runtime_error(
         "The log contains too many transitions for the replay timeline");
   }
   log.transitions.reserve(static_cast<size_t>(transitionCount));
-  for (; offset < size; offset += transitionBytes) {
+  for (; offset < size; offset += V4TransitionBytes) {
     const char* record = data + offset;
-    qint64 usec = 0;
-    const int uid = qFromLittleEndian<quint16>(record + (version4 ? 6 : 8));
+    const int uid = qFromLittleEndian<quint16>(record + 6);
     const auto node = nodesByUid.find(uid);
     if (node == nodesByUid.end()) {
       throw std::runtime_error("A transition refers to an unknown node ID");
     }
-    NodeStatus previous = NodeStatus::IDLE;
-    if (version4) {
-      // FileLogger2 packs a 48-bit relative microsecond value into the first
-      // six bytes.
-      usec =
-          qFromLittleEndian<quint32>(record) +
-          (static_cast<qint64>(qFromLittleEndian<quint16>(record + 4)) << 32);
-    } else {
-      const auto fractionalUsec = qFromLittleEndian<quint32>(record + 4);
-      if (fractionalUsec >= 1000000) {
-        throw std::runtime_error(
-            "A legacy transition has an invalid timestamp");
-      }
-      usec = static_cast<qint64>(qFromLittleEndian<quint32>(record)) * 1000000 +
-             fractionalUsec;
-      previous =
-          decodeStatus(record[10], static_cast<quint8>(NodeStatus::FAILURE));
-    }
-    const auto status =
-        decodeStatus(record[transitionBytes - 1],
-                     static_cast<quint8>(version4 ? NodeStatus::SKIPPED
-                                                  : NodeStatus::FAILURE));
-    log.transitions.push_back({usec, node->second, previous, status});
+    // FileLogger2 packs a 48-bit relative microsecond value into six bytes.
+    const qint64 usec =
+        qFromLittleEndian<quint32>(record) +
+        (static_cast<qint64>(qFromLittleEndian<quint16>(record + 4)) << 32);
+    const auto status = decodeStatus(record[V4TransitionBytes - 1]);
+    log.transitions.push_back({usec, node->second, NodeStatus::IDLE, status});
   }
 
   const auto byTime = [](const Transition& a, const Transition& b) {
@@ -281,15 +241,7 @@ Log read(const QByteArray& content) {
                       byTime)) {
     std::stable_sort(log.transitions.begin(), log.transitions.end(), byTime);
   }
-  if (!version4 && !log.transitions.empty()) {
-    log.epochUsec = log.transitions.front().timeUsec;
-  }
-  if (!version4) {
-    for (auto& transition : log.transitions) {
-      transition.timeUsec -= log.epochUsec;
-    }
-  }
-  indexTransitions(log, version4);
+  indexTransitions(log);
   return log;
 }
 
@@ -327,20 +279,10 @@ Log readDatabase(const QString& path, qint64 sessionId) {
   Log log;
   const auto nodesByUid =
       adoptTree(log, parseRuntimeTree(columnText(definition, 0)));
-  bool hasNodeUid = false;
-  bool hasExtraData = false;
-  const auto columns = prepare(database, "PRAGMA table_info(Transitions)");
-  while (next(columns)) {
-    const auto name = columnText(columns, 1).toLower();
-    hasNodeUid |= name == "node_uid";
-    hasExtraData |= name == "extra_data";
-  }
-  // Older v4 databases used `uid` and did not store an annotation column.
-  const auto sql = QByteArray("SELECT timestamp, ") +
-                   (hasNodeUid ? "node_uid" : "uid") + ", state, " +
-                   (hasExtraData ? "extra_data" : "NULL") +
-                   " FROM Transitions WHERE session_id = ?1 ORDER BY timestamp";
-  const auto transitions = prepare(database, sql.constData());
+  const auto transitions =
+      prepare(database,
+              "SELECT timestamp, node_uid, state, extra_data "
+              "FROM Transitions WHERE session_id = ?1 ORDER BY timestamp");
   bindSession(transitions, sessionId);
   while (next(transitions)) {
     if (log.transitions.size() ==
@@ -368,18 +310,16 @@ Log readDatabase(const QString& path, qint64 sessionId) {
     if (log.transitions.empty()) {
       log.epochUsec = time;
     }
-    if (hasExtraData) {
-      const auto text = columnText(transitions, 3);
-      if (!text.isEmpty()) {
-        log.annotations.emplace(static_cast<int>(log.transitions.size()),
-                                QString::fromUtf8(text));
-      }
+    const auto text = columnText(transitions, 3);
+    if (!text.isEmpty()) {
+      log.annotations.emplace(static_cast<int>(log.transitions.size()),
+                              QString::fromUtf8(text));
     }
     log.transitions.push_back({time - log.epochUsec, node->second,
                                NodeStatus::IDLE,
                                static_cast<NodeStatus>(status)});
   }
-  indexTransitions(log, true);
+  indexTransitions(log);
   return log;
 }
 

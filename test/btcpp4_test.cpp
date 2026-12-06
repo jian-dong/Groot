@@ -80,6 +80,16 @@ void BtCpp4Test::editorRoundTrip() {
   QVERIFY(tree.tickOnce() == NodeStatus::SUCCESS);
   QCOMPARE(tree.rootBlackboard()->get<int>("value"), 3);
   QVERIFY(!editor.loadFromXML(
+      "<root BTCPP_format=\"3\"><BehaviorTree ID=\"Old\"><AlwaysSuccess/>"
+      "</BehaviorTree></root>",
+      &error));
+  QVERIFY(error.contains("BTCPP_format=\"4\""));
+  QVERIFY(!editor.loadFromXML(
+      "<root><BehaviorTree ID=\"Old\"><AlwaysSuccess/></BehaviorTree></root>",
+      &error));
+  QVERIFY(error.contains("BTCPP_format=\"4\""));
+  QCOMPARE(editor.registeredModels().count("SequenceStar"), size_t(0));
+  QVERIFY(!editor.loadFromXML(
       "<root BTCPP_format=\"4\"><BehaviorTree ID=\"Bad\"/></root>", &error));
   QVERIFY(!error.isEmpty());
   QCOMPARE(editor.saveToXML(), exported);
